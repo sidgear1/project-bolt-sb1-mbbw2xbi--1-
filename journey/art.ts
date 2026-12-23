@@ -27,7 +27,7 @@ export class Art {
     const c = document.createElement('canvas')
     c.width = 112 * this.scale
     c.height = 88 * this.scale
-    this.ground = c.getContext('2d')!
+    this.ground = c.getContext('2d', { willReadFrequently: true })!
     this.ground.translate(c.width / 2, c.height / 2)
     this.ground.scale(this.scale, this.scale)
     if (land.area !== 'city' && land.area !== 'grove') this.paint()
@@ -111,7 +111,7 @@ export class Art {
     const c = document.createElement('canvas')
     c.width = 256
     c.height = 76
-    const g = c.getContext('2d')!
+    const g = c.getContext('2d', { willReadFrequently: true })!
     g.fillStyle = '#452d2b'
     g.fillRect(0, 0, 256, 76)
     g.strokeStyle = '#e3b978'
@@ -417,8 +417,18 @@ export class Art {
 }
 
 function colorMap(canvas: HTMLCanvasElement) {
-  const texture = new T.CanvasTexture(canvas)
+  // Upload the painted pixels directly so the map and signs do not depend on
+  // the browser copying a GPU-backed 2D canvas into a separate WebGL context.
+  const { width, height } = canvas
+  const pixels = canvas.getContext('2d')!.getImageData(0, 0, width, height).data
+  const bytes = new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength)
+  const texture = new T.DataTexture(bytes, width, height)
+  texture.flipY = true
   texture.colorSpace = T.SRGBColorSpace
+  texture.magFilter = T.LinearFilter
+  texture.minFilter = T.LinearMipmapLinearFilter
+  texture.generateMipmaps = true
   texture.anisotropy = 4
+  texture.needsUpdate = true
   return texture
 }
