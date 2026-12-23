@@ -11,7 +11,7 @@ export class Art {
   private batches = new Map<string, Batch>()
   private seed = 93741
   readonly ground: CanvasRenderingContext2D
-  readonly scale = 32
+  readonly scale = 20
   private lanes: { path: Path2D; w: number }[] = []
   besideRoad(x: number, z: number) {
     const g = this.ground

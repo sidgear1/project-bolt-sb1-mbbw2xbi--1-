@@ -1126,3 +1126,365 @@
 .bv-team + .bv-next {
   margin-top: 12px;
 }
+
+.bv-life.pet div {
+  background: #5adbc9;
+}
+.bv-game .bv-actions {
+  bottom: max(15px, env(safe-area-inset-bottom));
+  align-items: center;
+  flex-direction: column;
+  gap: 8px;
+}
+.bv-game .bv-actions .bv-talk {
+  padding: 7px 15px;
+  border-radius: 20px;
+  background: #124c49;
+  color: #fff4d8;
+  font-weight: 700;
+  box-shadow: 0 3px 8px #2b191255;
+}
+.bv-talk kbd {
+  color: #443622;
+  padding: 4px 6px;
+  border-radius: 5px;
+}
+.bv-actions .bv-zoom {
+  bottom: 0;
+}
+.bv-actions .bv-bike {
+  bottom: 0;
+}
+.bv-dock {
+  --slot: clamp(39px, 12.8vw, 57px);
+  pointer-events: auto;
+  background: linear-gradient(#36424d, #172635 45%, #10202a);
+  border: 2px solid #ffd586;
+  box-shadow:
+    0 0 0 2px #503821,
+    0 6px 12px #29160265,
+    inset 0 0 0 2px #694d36;
+  border-radius: 15px;
+  padding: 8px 8px 7px;
+}
+.bv-belt {
+  display: flex;
+  gap: 5px;
+}
+.bv-game .bv-slot {
+  isolation: isolate;
+  position: relative;
+  width: var(--slot);
+  height: var(--slot);
+  border-radius: 8px;
+  background: radial-gradient(ellipse at 60% 22%, var(--light), var(--deep) 72%);
+  box-shadow:
+    0 0 0 1px #0e1621,
+    inset 0 2px 3px #ffffff75,
+    inset 0 -3px 4px #130e26aa;
+  border: 2px solid #d5af70;
+  color: #fff8df;
+}
+.bv-slot.laser {
+  --light: #ff7153;
+  --deep: #891324;
+}
+.bv-slot.catch {
+  --light: #ffcf61;
+  --deep: #a84b10;
+}
+.bv-slot.throw {
+  --light: #43eecb;
+  --deep: #104777;
+}
+.bv-slot.pulse {
+  --light: #db8fff;
+  --deep: #522198;
+}
+.bv-slot.heal {
+  --light: #aade50;
+  --deep: #126441;
+}
+.bv-slot.team {
+  --light: #67cfff;
+  --deep: #203e80;
+}
+.bv-slot.pulse svg,
+.bv-slot.team svg {
+  fill: #fff0a1;
+}
+.bv-slot svg {
+  filter: drop-shadow(0 2px 2px #170f22ac);
+  width: 59%;
+  height: 59%;
+  margin-top: 5px;
+}
+.bv-slot.catch svg {
+  width: 70%;
+  height: 70%;
+}
+.bv-slot kbd,
+.bv-slot small {
+  position: absolute;
+  color: #fff9dd;
+  font:
+    800 12px/1 'Segoe UI',
+    sans-serif;
+  text-shadow:
+    0 1px 3px black,
+    1px 0 2px black;
+  top: 3px;
+  left: 4px;
+  z-index: 3;
+}
+.bv-slot small {
+  top: auto;
+  bottom: 2px;
+  left: auto;
+  right: 3px;
+}
+.bv-slot em {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  color: white;
+  font:
+    900 19px/1 'Trebuchet MS',
+    sans-serif;
+  text-shadow: 0 2px 2px #101929;
+}
+.bv-game .bv-slot:hover,
+.bv-game .bv-slot[aria-pressed='true'],
+.bv-game:has(canvas[data-aim='1']) .laser,
+.bv-game:has(canvas[data-aim='4']) .pulse {
+  border-color: #fffad2;
+  box-shadow:
+    0 0 9px #ffe16e,
+    inset 0 0 8px #fff77c;
+}
+.bv-slot:active {
+  transform: translateY(2px);
+}
+@media (hover: hover) and (min-width: 760px) {
+  .bv-slot:hover {
+    z-index: 4;
+  }
+  .bv-slot:hover:after {
+    content: attr(data-tip);
+    position: absolute;
+    bottom: calc(100% + 17px);
+    background: #121d30ee;
+    border: 1px solid #dfb272;
+    border-radius: 9px;
+    padding: 9px 13px;
+    width: max-content;
+    max-width: 225px;
+    pointer-events: none;
+    color: #fce7ab;
+    font-size: 13px;
+    font-weight: 650;
+  }
+}
+.bv-xp {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  margin-top: 6px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid #a68a62;
+  background: #130f24;
+  color: white;
+  letter-spacing: 0.55px;
+  font:
+    800 11px/1 'Segoe UI',
+    sans-serif;
+  text-shadow: 0 1px 3px #050016;
+}
+.bv-xp i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  transition: width 0.34s;
+  background: linear-gradient(#ecbaff, #b253ff 44%, #6f1cbb);
+}
+.bv-xp:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), #f6cfef3d calc(10% - 1px) 10%);
+}
+.bv-xp b,
+.bv-xp span {
+  z-index: 2;
+}
+.bv-xp b {
+  position: absolute;
+  left: 7px;
+  color: #ffe79c;
+}
+.bv-game .bv-tracker {
+  position: absolute;
+  top: 94px;
+  right: 20px;
+  background: #112c37ed;
+  color: #ffe1a3;
+  border: 1px solid #ffe6a86e;
+  box-shadow: var(--shadow);
+  border-radius: 14px;
+  padding: 11px 15px;
+  gap: 10px;
+  text-align: left;
+}
+.bv-tracker small {
+  color: #fff6e3;
+}
+.bv-game .bv-tracker.solved {
+  color: #8cf0ad;
+}
+.bv-game .bv-bang {
+  color: #9e3f09;
+  font:
+    900 18px/1 'Segoe UI',
+    sans-serif;
+}
+.bv-game .bv-fragment {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  background: linear-gradient(#fff9bc, #ffb431);
+  border: 2px solid #fffbd9;
+  box-shadow:
+    0 0 10px #ffe25a,
+    0 2px 4px #37260fbb;
+  color: #5a3500;
+  font-size: 18px;
+  font-weight: 900;
+  padding: 4px 8px;
+}
+.bv-game .bv-fragment[hidden] {
+  display: none;
+}
+.bv-hunt,
+.bv-game .bv-quest-offer {
+  background: #e2f1d9;
+  padding: 14px 16px;
+  border: 1px solid #adcaa3;
+  border-radius: 14px;
+  margin-top: 10px;
+}
+.bv-hunt > strong,
+.bv-hunt > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+}
+.bv-hunt > p {
+  margin: 6px 0;
+}
+.bv-hunt .bv-errand {
+  margin-top: 7px;
+}
+.bv-hunt button:disabled {
+  opacity: 0.55;
+}
+.bv-solved {
+  color: #13733d;
+  font-size: 21px;
+  font-weight: 800;
+}
+.bv-unknown {
+  color: #736959;
+  padding: 12px;
+  font-size: 13px;
+  border: 1px dashed #b6b5a3;
+  border-radius: 10px;
+}
+.bv-damage {
+  font:
+    900 27px/1 'Trebuchet MS',
+    'Segoe UI',
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.7px;
+  -webkit-text-stroke: 3px #321932;
+  paint-order: stroke fill;
+  color: #ffef83;
+  text-shadow:
+    0 3px 1px #412136,
+    0 5px 5px #31162265;
+}
+.bv-damage.ally {
+  color: #83ffec;
+}
+.bv-damage.enemy {
+  color: #ff8268;
+}
+.bv-plan.harbour {
+  background: #d9b384;
+}
+.bv-plan.ridge {
+  background: #639c68;
+}
+.bv-plan.city {
+  background: #ddd8ce;
+}
+@media (max-width: 780px) {
+  .bv-game .bv-tracker {
+    top: 76px;
+    right: 12px;
+    font-size: 13px;
+    padding: 7px 10px;
+    gap: 5px;
+  }
+  .bv-actions .bv-zoom,
+  .bv-actions .bv-bike {
+    bottom: 106px;
+    flex-direction: column;
+  }
+  .bv-game .bv-actions {
+    left: 6px;
+    right: 6px;
+  }
+  .bv-slot kbd,
+  .bv-slot small {
+    font-size: 10px;
+  }
+  .bv-game .bv-dock {
+    padding: 6px;
+  }
+  .bv-belt {
+    gap: 4px;
+  }
+  .bv-slot em {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 660px) {
+  .bv-catch-notice {
+    top: 162px;
+    font-size: 12px;
+    padding: 7px 12px;
+  }
+  .bv-tracker small {
+    max-width: 124px;
+  }
+  .bv-game .bv-actions .bv-bike {
+    left: 3px;
+  }
+}
+.bv-view .bv-critter.ready {
+  border: 1px solid #fff3bb;
+}
+.bv-slot.catch svg {
+  filter: drop-shadow(0 1px 3px #210c1f99);
+}
+.bv-game .bv-plan .bv-gate-pin {
+  width: 20px;
+  height: 20px;
+}

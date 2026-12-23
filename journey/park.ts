@@ -283,22 +283,14 @@ export function park(a: Art) {
     [2.9, 14.8, 1.1],
   ])
     shrubs(a, x, z, r)
-  // Tall pines form a second layer behind the park fence.
+  // Open the former fence into broad avenues on all four sides.
   for (const side of [-1, 1]) {
-    for (let i = 0; i < 16; i++) {
-      const x = -26 + i * 3.48
-      tree(a, x, side * (19.3 + a.rand()), 3.1 + a.rand() * 2, i % 5 ? 'green' : 'pink')
-      tree(a, x + 1.5, side * (23 + a.rand() * 2), 5.3 + a.rand() * 2, 'pine')
-    }
-    for (let i = 0; i < 10; i++)
-      tree(a, side * (26 + a.rand()), -17 + 3.75 * i, 4 + a.rand() * 2, i % 4 ? 'green' : 'pink')
-    for (let i = -12; i <= 12; i++) {
-      a.post('#9e5737', i * 2, 0.47, side * 18.6, 0.112, 0.94)
-      a.post('#9e5737', side * 24.6, 0.47, i * 1.55, 0.112, 0.94)
-    }
-    for (const y of [0.36, 0.76]) {
-      a.box('#c5864d', 0, y, side * 18.6, 49.2, 0.132, 0.093)
-      a.box('#c5864d', side * 24.6, y, 0, 0.098, 0.132, 37.2)
+    for (let i = -6; i <= 6; i++) {
+      const n = i * 4
+      if (Math.abs(n) > 4 && Math.abs(n - 19) > 4)
+        tree(a, n, side * 20.8, 4 + a.rand() * 2, i % 3 ? 'green' : 'pink')
+      if (i >= -4 && i <= 4 && Math.abs(n - (side > 0 ? 3 : 6)) > 4)
+        tree(a, side * 26, n, 4 + a.rand() * 2, i % 3 ? 'green' : 'pink')
     }
   }
   for (const [x, z, s, pink] of [

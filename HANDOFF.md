@@ -2,23 +2,20 @@
 
 Updated 23 December 2026
 
-Journey is the standalone Korean-learning game in `journey/`. Run `npm ci`, `npm run dev` or `npm run build` from that directory. The repository also contains TaleTalk. Keep changes to Journey scoped to its own game and launchers.
+Journey is the standalone Korean-learning game in `journey/`. Use `npm ci`, `npm run dev` and `npm run build` there. TaleTalk shares this repository.
 
-## What to preserve
+## Current direction
 
-- The player asked for a red laser, visible range, slight aim assistance without a lock, damage both ways and a captured creature that fights alongside the gun. Language practice remains part of exploring and collecting.
-- Move with WASD, arrows or click-to-walk. Right-click or use Space to fire along the aim line. Clicking a creature also fires. Press F when weakened, then Q to deploy or recall a companion. The companion follows and attacks the last wild creature hit by the player. Deployment persists between wild areas.
-- M opens the map. Walk through the marked exits in either direction around Lotus Park, Seoul, Moonlit Harbour and Pine Ridge. Bus and time travel remain available. Wild battles take place in the park, harbour and ridge. The city is a safe area.
-- Six new conversations cover shopping for fish, buying tickets, asking permission, directions to the summit, borrowing a blanket and describing a view. B opens the phrasebook. Q offers Korean word practice using caught creatures, with optional romanisation and voice playback. There are now 33 encounters and 12 creature species.
+- Combine Korean practice with exploration, catching creatures and real-time combat. Preserve direct aim, a little forgiveness, the red laser, companion support and saved lessons. The latest request removes the old range circle and permanent bottom tips and slows shooting.
+- Six enlarged districts share one scene. Lotus Park sits between Pine Ridge and Bomnae Village. Their southern neighbours are Seoul, Moonlit Harbour and Ancient Egypt respectively. Seven bridges connect them. WASD, arrows or click to walk, Shift to sprint, E to interact, M for the local map, B for the phrasebook. The bus and time-travel shortcuts remain.
+- Complete the marked character’s conversation in each district to begin its word hunt. Collect gold syllables at landmarks and assemble them in the map to unlock a green word and phrasebook entry. Sora teaches 무지개 in Lotus Park. Discover nearby creatures to reveal their map locations. There are 33 conversations, six word hunts and 18 species. Wild creatures live in the park, ridge and harbour.
+- Aim with the pointer. Use 1, Space or right-click for the laser, 2 or F to capture a weakened creature, 3 to throw or recall a companion, 4 for a power shot, 5 to heal both allies and Q to select a companion or practise vocabulary. Clicking a shot slot arms it for the next target click. No firing outside the 7.5 m range. Damage numbers omit minus signs.
+- The pet runs ahead, attacks the last creature the player hit and takes return fire while deployed. If it falls it rests for eight seconds. Solo players take damage themselves. The laser deals 10 every 0.9 seconds. Power shot deals 23 and Mend restores 35. These are starting balance choices.
+- The XP bar below the abilities gives 10 XP per first defeat, including pet finishes and prior catches. Each 50 XP advances the displayed level. Capture grants no duplicate XP. There are no repeat battles or level perks yet.
 
-## Implementation and tuning
+## Resume here
 
-- `wildlife.ts` handles combat, capture, companion movement and floating numbers. Starting balance is a 7.5 m radius, up to 0.12 m of additional aim tolerance, 10 laser damage and 7 companion damage. Orange attacks can be dodged. Health recovers out of combat. Defeat returns the player to the area start with the collection intact.
-- `routes.ts` builds both new areas and defines paired exits. `world.ts` and `terrain.ts` handle movement, collision and transitions. `creatures.ts` and `lessons.ts` hold gameplay content. `VillageExplore.tsx` contains UI and save handling. Preserve the existing save key and learned phrases. The active companion is optional in older saves.
-- Characters, lessons and navigation in the earlier village and Egypt areas were retained. No separate downloadable assets are needed for the new scenery.
-
-## Verification and next session
-
-- Strict TypeScript checks and the Journey production build passed. Muted browser playtests covered intentional misses, range, hits, dodging, damage, recovery, defeat, capture, deploying and recalling Sprout, combined damage against Peach, quiz feedback, reload and a legacy save. Tested both directions of all four walking links, bus travel, all six new conversations and phrasebook persistence. Also checked the companion panel at phone width.
-- Voice playback was muted for testing. Physical touch controls and a full replay of the older time-travel quests remain unverified. Vite reports a non-blocking bundle size warning.
-- Resume with playtesting the aim tolerance and companion damage against the stronger harbour and ridge creatures. Each species is captured once per save. Repeat encounters after completing a collection are not implemented or requested.
+- `world.ts`, `landscape.ts`, `routes.ts` and `terrain.ts` handle continuous movement. Local coordinates are used for content and saves. World coordinates are used for the camera, actors and combat. `expeditions.ts` defines trails, landmarks and word quests.
+- `creatures.ts` builds the models and moving limbs. `wildlife.ts` handles cooldowns, combat, throwing, companion movement and discovery. `VillageExplore.tsx` contains UI and save handling. Preserve the existing save key and optional legacy fields. Discovery and quest progress use `found`, victories use `beaten`, and the collection uses `caught`.
+- Strict TypeScript checks and the production build passed. Muted browser tests covered all seven crossings with the same canvas, local path reachability, Sora’s complete word hunt and reload, shot cooldowns, capture, throw, pet targeting and healing, XP persistence, a pet finishing a fight to reach level two, and the round-trip bus. Reviewed desktop and narrow viewport layouts.
+- Next playtest the remaining five word hunts end to end and balance the stronger creatures. Live speech, physical touch input and performance on lower-powered devices remain unverified. Vite reports a bundle size warning.

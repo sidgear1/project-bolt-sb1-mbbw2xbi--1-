@@ -4,27 +4,53 @@ import { tree, pavilion } from './village'
 
 export const wild = (area: Area) => area === 'grove' || area === 'harbour' || area === 'ridge'
 
+// The six floor meshes meet exactly at their edges. Exit pins sit just inside
+// the seam, with a matching point on the neighbouring trail.
+export const origins: Record<Area, Point> = {
+  ridge: { x: -112, z: 0 },
+  grove: { x: 0, z: 0 },
+  village: { x: 112, z: 0 },
+  harbour: { x: -112, z: 88 },
+  city: { x: 0, z: 88 },
+  egypt: { x: 112, z: 88 },
+}
+export const areas = Object.keys(origins) as Area[]
+export const worldPoint = (area: Area, p: Point) => ({ x: p.x + origins[area].x, z: p.z + origins[area].z })
+export const localPoint = (area: Area, p: Point) => ({ x: p.x - origins[area].x, z: p.z - origins[area].z })
+export const areaAt = (p: Point): Area =>
+  p.z < 44
+    ? p.x < -56
+      ? 'ridge'
+      : p.x < 56
+        ? 'grove'
+        : 'village'
+    : p.x < -56
+      ? 'harbour'
+      : p.x < 56
+        ? 'city'
+        : 'egypt'
 export type Exit = Point & { to: Area; arrival: Point }
 export const exits: Record<Area, Exit[]> = {
-  grove: [
-    { x: 22.4, z: 3.8, to: 'city', arrival: { x: -34, z: 6 } },
-    { x: -22, z: 7, to: 'ridge', arrival: { x: 19, z: 2 } },
-  ],
-  city: [
-    { x: -37, z: 6, to: 'grove', arrival: { x: 19.5, z: 4 } },
-    { x: 37, z: 6, to: 'harbour', arrival: { x: -19, z: 0 } },
-  ],
-  ridge: [
-    { x: 22, z: 2, to: 'grove', arrival: { x: -19, z: 7 } },
-    { x: 0, z: 15, to: 'harbour', arrival: { x: 0, z: -11.5 } },
-  ],
-  harbour: [
-    { x: -22, z: 0, to: 'city', arrival: { x: 34, z: 6 } },
-    { x: 0, z: -15, to: 'ridge', arrival: { x: 0, z: 12 } },
-  ],
+  ridge: [],
+  grove: [],
   village: [],
+  harbour: [],
+  city: [],
   egypt: [],
 }
+function connect(from: Area, to: Area, x: number, z: number) {
+  const a = { x, z },
+    b = { x: Math.abs(x) === 54 ? -x : x, z: Math.abs(z) === 42 ? -z : z }
+  exits[from].push({ ...a, to, arrival: b })
+  exits[to].push({ ...b, to: from, arrival: a })
+}
+connect('ridge', 'grove', 54, 6)
+connect('grove', 'village', 54, 3)
+connect('ridge', 'harbour', 0, 42)
+connect('grove', 'city', 19, 42)
+connect('village', 'egypt', -15, 42)
+connect('harbour', 'city', 54, 6)
+connect('city', 'egypt', 54, 6)
 
 export const trailsByArea = {
   ridge: [
@@ -35,37 +61,59 @@ export const trailsByArea = {
   harbour: ['M-26 0 H10 Q19 0 17 6', 'M0 -18 V8', 'M-20 7 H21', 'M-10 -5 V7', 'M0 -9 H15'],
 }
 export function signposts(a: Art) {
+  // Paint both banks of the same stream on the two adjoining ground textures.
   for (const { x, z, to } of exits[a.land.area]) {
+    const across = Math.abs(x) === 54
+    const direction = Math.sign(across ? x : z)
+    const span = across ? 44 : 56
     const g = a.ground
-    g.fillStyle = '#135553'
-    g.strokeStyle = '#ffdc94'
-    g.lineWidth = 0.11
-    g.beginPath()
-    g.arc(x, z, 1.08, 0, Math.PI * 2)
-    g.fill()
-    g.stroke()
-    const angle = Math.atan2(z, x)
     g.save()
-    g.translate(x, z)
-    g.rotate(angle)
-    g.lineWidth = 0.14
-    for (const n of [-0.24, 0.24]) {
+    if (!across) g.transform(0, 1, 1, 0, 0, 0)
+    g.translate(direction * (across ? 56 : 44), 0)
+    g.scale(-direction, 1)
+    for (const [w, c] of [
+      [4.7, '#467952'],
+      [3.85, '#86aa51'],
+      [3.2, '#dabb7c'],
+      [2.62, '#66caba'],
+      [2.22, '#348c97'],
+      [1.4, '#236788'],
+    ] as const) {
+      g.fillStyle = c
       g.beginPath()
-      g.moveTo(n - 0.19, -0.4)
-      g.lineTo(n + 0.19, 0)
-      g.lineTo(n - 0.19, 0.4)
-      g.stroke()
+      g.moveTo(-1, -span)
+      for (let j = -span; j <= span; j++)
+        g.lineTo(w + 0.29 * Math.sin(j * 0.72) + 0.14 * Math.sin(j * 1.6), j)
+      g.lineTo(-1, span)
+      g.fill()
+    }
+    for (let i = 0; i < 132; i++) {
+      g.fillStyle = i % 3 ? '#98e6cf80' : '#e1fff386'
+      g.fillRect(a.rand() * 2.2, a.rand() * 2 * span - span, 0.063, 0.17 + a.rand() * 0.84)
     }
     g.restore()
-    for (const side of [-1, 1]) {
-      const px = x - Math.sin(angle) * side * 1.48,
-        pz = z + Math.cos(angle) * side * 1.48
-      a.post('#613c2c', px, 0.52, pz, 0.106, 1.04)
-      a.post('#ffbf56', px, 1.17, pz, 0.215, 0.32)
-      a.post('#285359', px, 1.39, pz, 0.301, 0.15, 0.23)
-      a.land.block(px, pz, 0.2, 0.2)
+    const pos = (u: number, v: number) =>
+      across ? [direction * (56 - u), z + v] : [x + v, direction * (44 - u)]
+    for (let i = 0; i < 12; i++) {
+      const [px, pz] = pos((i + 0.5) * 0.406, 0)
+      a.box(i % 2 ? '#b77241' : '#d18b53', px, 0.008, pz, across ? 0.39 : 4.63, 0.092, across ? 4.63 : 0.39)
+      if (i % 3 === 0)
+        for (const side of [-1, 1]) {
+          const [tx, tz] = pos((i + 0.5) * 0.406, side * 2.46)
+          a.post('#613725', tx, 0.426, tz, 0.123, 0.87)
+          a.post('#ecbb62', tx, 0.882, tz, 0.167, 0.089)
+        }
     }
-    a.sign(places[to].ko, x, 1.37, z - 0.35, 2.38)
+    for (const side of [-1, 1]) {
+      const [mx, mz] = pos(2.42, side * 2.46)
+      a.box('#793d2b', mx, 0.63, mz, across ? 4.85 : 0.1, 0.16, across ? 0.1 : 4.85)
+      const [px, pz] = pos(4.4, side * 2.46)
+      a.post('#583424', px, 1.12, pz, 0.143, 2.24)
+      a.post('#ffbf56', px, 2.24, pz, 0.292, 0.54)
+      a.post('#285359', px, 2.6, pz, 0.42, 0.29, 0.12)
+    }
+    const [sx, sz] = pos(4, across ? -3.2 : 3.85)
+    a.sign(places[to].ko, sx, 1.42, sz, 2.68)
   }
 }
 
@@ -181,8 +229,11 @@ export function harbour(a: Art) {
   for (let i = 0; i < 3; i++)
     stall(a, -16 + 6 * i, -7, ['#2d807d', '#d54e43', '#567baf'][i], ['해산물', '생선', '새우'][i])
   for (const i of [-1, 1])
-    for (let j = 0; j < 12; j++) tree(a, i * (24 + a.rand() * 3), -17 + j * 2.27, 3.6 + a.rand() * 2, 'green')
-  for (let i = -9; i <= 9; i++) if (i !== 0) tree(a, i * 3, -18.5 - a.rand() * 2, 4.5 + a.rand() * 3, 'pine')
+    for (let j = 0; j < 12; j++)
+      if (Math.abs(-17 + j * 2.27 - 6) > 4)
+        tree(a, i * (24 + a.rand() * 3), -17 + j * 2.27, 3.6 + a.rand() * 2, 'green')
+  for (let i = -9; i <= 9; i++)
+    if (Math.abs(i) > 1) tree(a, i * 3, -18.5 - a.rand() * 2, 4.5 + a.rand() * 3, 'pine')
   for (let j = 0; j < 3; j++) {
     const x = 6 + j * 6,
       z = -14
@@ -271,7 +322,7 @@ export function ridge(a: Art) {
   paint(a, 'ridge')
   for (let i = 0; i < 60; i++) {
     const x = -35 + a.rand() * 70,
-      z = -20 - a.rand() * 10
+      z = -39 - a.rand() * 5
     const h = 3 + a.rand() * 10
     a.blob('#51556a', x, h * 0.22, z, 5, h, 5)
     a.blob('#fff7e7', x, h * 0.99, z, 3.54, h * 0.33, 3.91)
@@ -282,7 +333,9 @@ export function ridge(a: Art) {
       if (s > 0 && Math.abs(x) < 4) continue
       tree(a, x, s * (18.1 + a.rand() * 2), 3.7 + a.rand() * 3.3, 'pine')
     }
-    for (let i = 0; i < 19; i++) tree(a, s * (25 + a.rand() * 4), -19 + i * 2.39, 3 + a.rand() * 4, 'pine')
+    for (let i = 0; i < 19; i++)
+      if (Math.abs(-19 + i * 2.39 - 6) > 4)
+        tree(a, s * (25 + a.rand() * 4), -19 + i * 2.39, 3 + a.rand() * 4, 'pine')
   }
   for (const [x, z] of [
     [-19, -12],

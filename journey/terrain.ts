@@ -8,6 +8,7 @@ export const pond = (x: number, z: number) => ((x - 18) / 5.2) ** 2 + ((z - 6) /
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
 
 export class Terrain {
+  crossings: Point[] = []
   readonly bounds
   readonly blocks: { x: number; z: number; w: number; d: number }[] = []
   constructor(readonly area: Area) {
@@ -33,7 +34,24 @@ export class Terrain {
   }
 
   private dry(x: number, z: number) {
-    if (this.area === 'harbour' && z > 9 && ![-14, 1, 14].some((dock) => Math.abs(x - dock) < 1.86)) return false
+    if (
+      this.area === 'harbour' &&
+      z > 9 &&
+      (z > 18 || ![-14, 1, 14].some((dock) => Math.abs(x - dock) < 1.86))
+    )
+      return false
+    if (this.area === 'city' && z > 29) return false
+    if (this.area === 'ridge' && z < -35) return false
+    if (Math.abs(x) > 51 || Math.abs(z) > 39) {
+      if (
+        !this.crossings.some(
+          (g) =>
+            Math.abs(g.x - x) < (Math.abs(g.x) === 54 ? 5 : 2.13) &&
+            Math.abs(g.z - z) < (Math.abs(g.z) === 42 ? 5 : 2.13),
+        )
+      )
+        return false
+    }
     if (this.area === 'grove' && lotusPond(x, z) < 1.07) return false
     if (Math.abs(x) > this.bounds.x || Math.abs(z) > this.bounds.z) return false
     if (this.area === 'village') {
@@ -97,14 +115,18 @@ export class Terrain {
       score = Infinity
     const queue = new Int32Array(w * h),
       from = new Int32Array(w * h).fill(-1)
-    for (let i = 0; i < from.length; i++) {
-      if (!this.cells[i]) continue
-      const p = point(i)
-      if (distance(p, start) < 0.8 && clear(start, p)) {
-        queue[tail++] = i
-        from[i] = i
+    const cx = Math.round((start.x + this.bounds.x) * 2),
+      cz = Math.round((start.z + this.bounds.z) * 2)
+    for (let row = cz - 2; row <= cz + 2; row++)
+      for (let col = cx - 2; col <= cx + 2; col++) {
+        const i = row * w + col
+        if (!this.cells[i]) continue
+        const p = point(i)
+        if (distance(p, start) < 0.8 && clear(start, p)) {
+          queue[tail++] = i
+          from[i] = i
+        }
       }
-    }
     while (head < tail) {
       const i = queue[head++],
         p = point(i),

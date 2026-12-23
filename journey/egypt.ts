@@ -178,9 +178,17 @@ export function egypt(a: Art) {
           0,
         )
   }
-  for (let i = 0; i < 42; i++) {
-    const s = i % 2 === 0 ? -1 : 1
-    a.blob('#e5a959', s * (31 + a.rand() * 4), -0.32, a.rand() * 56 - 28, 5, 2 + a.rand() * 5, 6)
-    a.blob('#f3b969', a.rand() * 66 - 33, -0.57, s * (26 + a.rand() * 4), 5, 2 + a.rand() * 4, 5)
+  for (let i = 0; i < 32; i++) {
+    const side = i % 2 ? 1 : -1,
+      z = a.rand() * 52 - 26,
+      x = a.rand() * 60 - 30
+    if (Math.abs(z - 6) > 7) {
+      a.blob('#e5a959', side * 34, -0.32, z, 3, 2 + a.rand() * 4, 3)
+      a.land.block(side * 34, z, 5, 5)
+    }
+    if (Math.abs(x + 15) > 7) {
+      a.blob('#f3b969', x, -0.4, side * 29, 3, 2 + a.rand() * 3, 3)
+      a.land.block(x, side * 29, 5, 5)
+    }
   }
 }

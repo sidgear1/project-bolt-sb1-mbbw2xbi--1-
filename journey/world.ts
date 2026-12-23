@@ -1,13 +1,26 @@
 import * as T from 'three'
 import { encounters, places, type Point, type Area, type Encounter } from './lessons'
-import { Terrain, distance, river } from './terrain'
+import { distance, river } from './terrain'
 import { Art } from './art'
 import { koi, satchel, timeGate } from './details'
 import { person } from './people'
 import { village } from './village'
 import { park, groveStart } from './park'
 import { wildlife } from './wildlife'
-import { exits, harbour, ridge, signposts, wild, type Exit } from './routes'
+import { Landscape } from './landscape'
+import { quests, fragmentId, outskirts } from './expeditions'
+import {
+  exits,
+  harbour,
+  ridge,
+  signposts,
+  areas,
+  origins,
+  localPoint,
+  worldPoint,
+  areaAt,
+  type Exit,
+} from './routes'
 import { egypt } from './egypt'
 import { city } from './city'
 import { cityStart, cityDistrict } from './cityPlan'
@@ -18,7 +31,12 @@ type Events = {
   partner?: string
   onPartner: (id?: string) => void
   onHealth: (hp: number) => void
-  onExit: (gate: Exit) => void
+  onExit: (area: Area, start: Point) => void
+  onFind: (id: string) => void
+  beaten: string[]
+  onWin: (id: string) => void
+  onPet: (hp: number) => void
+  onCooldown: (name: string, remaining: number) => void
   onCatch: (id: string) => void
   onTalk: (who: Encounter) => void
   onNear: (who?: Encounter) => void
@@ -186,7 +204,7 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
   const scene = new T.Scene()
   scene.background = new T.Color(area === 'egypt' ? '#f8ce90' : area === 'city' ? '#9ed0e2' : '#94b764')
   const camera = new T.OrthographicCamera(-16, 16, 9, -9, 0.1, 148)
-  const land = new Terrain(area)
+  const land = new Landscape()
   const sun = new T.DirectionalLight('#fff0d6', 2.03)
   sun.position.set(-29, 53, 24)
   sun.castShadow = true
@@ -196,48 +214,57 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
   sun.shadow.bias = -0.00018
   sun.shadow.radius = 2
   scene.add(sun, new T.HemisphereLight('#fff8f1', '#ffdbbc', 1.64))
-  const art = new Art(scene, land)
-  const drive = area === 'city' ? city(art) : null
-  if (area === 'grove') park(art)
-  if (area === 'harbour') {
-    harbour(art)
-    sun.color.set('#ffdab0')
-    sun.position.set(-48, 35, 13)
-  }
-  if (area === 'ridge') ridge(art)
-  signposts(art)
-  if (area === 'village') village(art)
-  if (area === 'egypt') egypt(art)
-  art.finish()
+  scene.add(sun.target)
+  const tiles = areas.map((id) => {
+    const group = new T.Scene()
+    group.position.set(origins[id].x, 0, origins[id].z)
+    const art = new Art(group, land.get(id))
+    const drive = id === 'city' ? city(art) : null
+    if (id === 'grove') park(art)
+    if (id === 'harbour') harbour(art)
+    if (id === 'ridge') ridge(art)
+    if (id === 'village') village(art)
+    if (id === 'egypt') egypt(art)
+    outskirts(art)
+    signposts(art)
+    art.finish()
+    scene.add(group)
+    return {
+      id,
+      group,
+      drive,
+      swim: id === 'village' ? koi(group) : null,
+      portal: id === 'egypt' || id === 'village' ? timeGate(group, id) : null,
+      animate: atmosphere(group, id, art.rand),
+    }
+  })
+  const cityScene = tiles.find((t) => t.id === 'city')!
+  const trafficFocus = new T.Vector3()
   // Cut away just the patch of a roof or tree in front of the player. View
   // space is in metres with this orthographic camera, even at different zooms.
-  const heroView = new T.Vector3()
+  const actorViews = Array.from({ length: 5 }, () => new T.Vector3(999, 999, 999))
+  const heroView = actorViews[0]
   scene.traverse((obj) => {
     if (!(obj instanceof T.Mesh) || !(obj.material instanceof T.MeshStandardMaterial)) return
     obj.material.onBeforeCompile = (shader) => {
-      shader.uniforms.heroView = { value: heroView }
+      shader.uniforms.actorViews = { value: actorViews }
       shader.fragmentShader =
-        'uniform vec3 heroView;\n' +
+        'uniform vec3 actorViews[5];\n' +
         shader.fragmentShader.replace(
           '#include <clipping_planes_fragment>',
           `#include <clipping_planes_fragment>
-        vec3 delta = -vViewPosition - heroView;
+        for(int actor=0;actor<5;actor++) {
+        vec3 delta = -vViewPosition - actorViews[actor];
         if(delta.z > .38 && dot(delta.xy, delta.xy)<2.56) {
           float d = length(vec2(delta.x, max(abs(delta.y)-.36,0.)));
           float alpha = smoothstep(.72,1.22,d);
           if(alpha < fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))))) discard;
-        }`,
+        } }`,
         )
     }
   })
-  const animate = atmosphere(scene, area, art.rand)
-  const hero =
-    area === 'city' || wild(area)
-      ? person(scene, '#ff632f', 'headphones', true)
-      : person(scene, '#ffb431', 'bun', true)
-  const setItems = area === 'village' ? satchel(hero.root) : () => {}
-  const portal = area === 'city' || wild(area) ? null : timeGate(scene, area)
-  const swim = area === 'village' ? koi(scene) : null
+  const hero = person(scene, '#ff632f', 'headphones', true)
+  const setItems = satchel(hero.root)
   let riding = false,
     coffeeUntil = 0
   const player = hero.root.position
@@ -260,7 +287,7 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
     exhausted = false,
     sprintToggle = false,
     recoveryDelay = 0
-  if (!land.walkable(start.x, start.z))
+  if (!land.get(area).walkable(start.x, start.z))
     start =
       area === 'harbour' || area === 'ridge'
         ? { x: 0, z: 0 }
@@ -271,26 +298,25 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
             : area === 'village'
               ? { x: -5, z: 4 }
               : { x: 0, z: 8 }
-  player.set(start.x, land.elevation(start.x, start.z), start.z)
-  const locals = encounters
-    .filter((e) => e.area === area)
-    .map((home, i) => {
-      const e = { ...home }
-      const model = e.look === 'object' ? null : person(scene, e.coat, e.look)
-      model?.root.position.set(e.x, 0, e.z)
-      const stops = (outings[e.id] ?? []).map(([x, z]) => ({ x, z }))
-      if (stops.length) stops.push({ x: e.x, z: e.z })
-      return {
-        e,
-        model,
-        label: events.labels.get(e.id),
-        anchor: new T.Vector3(e.x, e.look === 'object' ? 1.7 : 2.54, e.z),
-        stops,
-        index: 0,
-        waiting: 3 + ((i * 3) % 8),
-        route: [] as Point[],
-      }
-    })
+  const initial = worldPoint(area, start)
+  player.set(initial.x, land.elevation(initial.x, initial.z), initial.z)
+  const locals = encounters.map((home, i) => {
+    const e = { ...home, ...worldPoint(home.area, home) }
+    const model = e.look === 'object' ? null : person(scene, e.coat, e.look)
+    model?.root.position.set(e.x, 0, e.z)
+    const stops = (outings[e.id] ?? []).map(([x, z]) => worldPoint(e.area, { x, z }))
+    if (stops.length) stops.push({ x: e.x, z: e.z })
+    return {
+      e,
+      model,
+      label: events.labels.get(e.id),
+      anchor: new T.Vector3(e.x, e.look === 'object' ? 1.7 : 2.54, e.z),
+      stops,
+      index: 0,
+      waiting: 3 + ((i * 3) % 8),
+      route: [] as Point[],
+    }
+  })
   const marker = new T.Mesh(
     new T.RingGeometry(0.36, 0.44, 36),
     new T.MeshBasicMaterial({ color: '#fff7dd', side: T.DoubleSide }),
@@ -376,31 +402,84 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
     marker.position.set(last.x, land.elevation(last.x, last.z) + 0.066, last.z)
     marker.visible = true
   }
-  const hunt = wild(area)
-    ? wildlife({
-        host,
-        canvas,
-        scene,
-        camera,
-        hero,
-        land,
-        stop,
-        caught: events.caught,
-        partner: events.partner,
-        onPartner: events.onPartner,
-        onHealth: events.onHealth,
-        onCatch: events.onCatch,
-        audio: events.audio,
-      })
-    : null
-  const gates = exits[area].map((gate) => {
-    const button = document.createElement('button')
-    button.className = 'bv-exit'
-    button.textContent = '↗  ' + places[gate.to].title
-    button.onclick = () => go(gate)
-    host.append(button)
-    return { gate, button, anchor: new T.Vector3(gate.x, 2.14, gate.z) }
+  const hunt = wildlife({
+    beaten: events.beaten,
+    onWin: events.onWin,
+    onFind: events.onFind,
+    aimAt(value) {
+      angle = value
+    },
+    onPet: events.onPet,
+    onCooldown: events.onCooldown,
+    host,
+    canvas,
+    scene,
+    camera,
+    hero,
+    land,
+    stop,
+    caught: events.caught,
+    partner: events.partner,
+    onPartner: events.onPartner,
+    onHealth: events.onHealth,
+    onCatch: events.onCatch,
+    audio: events.audio,
   })
+  const walkExit = (gate: Exit) => go(worldPoint(gate.to, gate.arrival))
+  const gates = areas.flatMap((id) =>
+    exits[id].map((gate) => {
+      const button = document.createElement('button')
+      button.className = 'bv-exit'
+      button.textContent =
+        (gate.x === 54 ? '→ ' : gate.x === -54 ? '← ' : gate.z === 42 ? '↓ ' : '↑ ') + places[gate.to].title
+      button.onclick = () => walkExit(gate)
+      host.append(button)
+      const p = worldPoint(id, gate)
+      return {
+        id,
+        button,
+        anchor: new T.Vector3(
+          p.x + (Math.abs(gate.x) === 54 ? -Math.sign(gate.x) * 2 : 3.85),
+          2.58,
+          p.z + (Math.abs(gate.x) === 54 ? -3.2 : -Math.sign(gate.z) * 2),
+        ),
+      }
+    }),
+  )
+  let journal = new Set<string>(),
+    lessons = new Set<string>()
+  const finds = areas.flatMap((id) =>
+    quests[id].sites.map((site, index) => {
+      const p = worldPoint(id, site)
+      const key = fragmentId(id, index),
+        glyph = quests[id].word[0][index]
+      const el = document.createElement('button')
+      el.className = 'bv-fragment'
+      el.textContent = glyph
+      el.title = site.title
+      el.lang = 'ko'
+      el.hidden = true
+      el.onclick = () => go(p)
+      host.append(el)
+      const gem = new T.Mesh(
+        new T.OctahedronGeometry(0.39),
+        new T.MeshStandardMaterial({ color: '#fff287', emissive: '#d67811', flatShading: true }),
+      )
+      gem.position.set(p.x, 0.92, p.z)
+      scene.add(gem)
+      return { id, key, site, el, gem, p, glyph }
+    }),
+  )
+  function changeArea(next: Area) {
+    area = next
+    riding = false
+    stop()
+    near = undefined
+    events.onNear()
+    events.onExit(area, localPoint(area, player))
+    hunt.checkpoint(player)
+    zone = ''
+  }
   const click = (ev: PointerEvent) => {
     if (paused || hunt?.click(ev) || ev.button !== 0) return
     const rect = canvas.getBoundingClientRect()
@@ -437,7 +516,10 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
   const movement = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowRight', 'ArrowLeft']
   const down = (ev: KeyboardEvent) => {
     if (paused || ev.ctrlKey || ev.altKey || ev.metaKey) return
-    if (hunt && (ev.code === 'Space' || ev.code === 'KeyF')) {
+    if (['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].includes(ev.code)) {
+      ev.preventDefault()
+      if (!ev.repeat) hunt.use(Number(ev.code.slice(-1)))
+    } else if (hunt && (ev.code === 'Space' || ev.code === 'KeyF')) {
       ev.preventDefault()
       if (!ev.repeat) {
         if (ev.code === 'Space') hunt.key(true)
@@ -486,16 +568,8 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
     }
     player.y = land.elevation(player.x, player.z)
     const moved = player.x !== x || player.z !== z
-    if (moved && !paused) {
-      const door = exits[area].find((gate) => distance(player, gate) < 0.96)
-      if (door) {
-        paused = true
-        held.clear()
-        stop()
-        events.onExit(door)
-        return false
-      }
-    }
+    const nextArea = areaAt(player)
+    if (nextArea !== area) changeArea(nextArea)
     if (moved && !paused) angle = Math.atan2(player.x - x, player.z - z)
     let closest: Encounter | undefined,
       min = 2.14
@@ -510,7 +584,8 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
       near = closest
       events.onNear(near)
     }
-    const current = district(area, player)
+    const pos = localPoint(area, player)
+    const current = quests[area].sites.find((s) => distance(pos, s) < 6)?.title ?? district(area, pos)
     if (current !== zone) {
       zone = current
       events.onZone(zone)
@@ -521,6 +596,7 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
     const { e, model, stops } = local
     if (!model) return
     const d = distance(player, e)
+    if (d > 56) return
     let facing = d < 3.6 ? Math.atan2(player.x - e.x, player.z - e.z) : Math.sin(elapsed * 0.46 + e.z) * 0.25
     let walking = false
     if (!paused && target !== e && stops.length && d > 2.65) {
@@ -589,10 +665,33 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
     heroView.y += 1.1
     heroView.applyMatrix4(camera.matrixWorldInverse)
     const pin = new T.Vector3()
-    for (const { button, anchor } of gates) {
+    for (const f of finds) {
+      const active = lessons.has(quests[f.id].giver) && !journal.has(f.key) && distance(player, f.p) < 25
+      f.gem.visible = active
+      if (!active || paused) {
+        f.el.hidden = true
+        continue
+      }
+      f.gem.rotation.y = elapsed * 2.7
+      f.gem.position.y = 0.98 + Math.sin(elapsed * 3) * 0.14
+      pin.copy(f.gem.position)
+      pin.y += 0.59
+      pin.project(camera)
+      f.el.hidden = Math.abs(pin.x) > 0.98 || Math.abs(pin.y) > 0.94
+      f.el.style.left = (pin.x + 1) * 50 + '%'
+      f.el.style.top = (1 - pin.y) * 50 + '%'
+      if (distance(player, f.p) < 1.17) {
+        journal.add(f.key)
+        f.el.hidden = true
+        f.gem.visible = false
+        events.onFind(f.key)
+        hunt.message(f.site.title + '   ·   ' + f.glyph + '  ✓')
+      }
+    }
+    for (const { id, button, anchor } of gates) {
       pin.copy(anchor).project(camera)
       const top = ((1 - pin.y) * h) / 2
-      button.hidden = paused || Math.abs(pin.x) > 1 - 100 / w || top < 103 || top > h - 55
+      button.hidden = id !== area || paused || Math.abs(pin.x) > 1 - 100 / w || top < 103 || top > h - 55
       button.style.left = Math.max(65, Math.min(w - 65, ((pin.x + 1) * w) / 2)) + 'px'
       button.style.top = top + 'px'
     }
@@ -612,7 +711,7 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
     if (rings.visible) {
       for (let i = 0; i < 3; i++) {
         const f = Math.max(0, Math.min(1, (elapsed - rung - i * 0.57) / 1.2))
-        pulse.position.set(-11, 1.85 + f, -20.4)
+        pulse.position.set(origins.village.x - 11, 1.85 + f, -20.4)
         pulse.scale.setScalar(f === 0 || f === 1 ? 0 : 1 + f * 3)
         pulse.rotation.x = -Math.PI * 0.48
         pulse.updateMatrix()
@@ -621,12 +720,36 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
       rings.instanceMatrix.needsUpdate = true
       if (elapsed - rung > 2.36) rings.visible = false
     }
-    swim?.(elapsed)
-    const traffic = drive?.(dt, player) ?? []
-    events.audio?.update(dt, player, traffic, moving && !riding, running)
-    portal?.(elapsed)
-    animate(elapsed)
-    hunt?.frame(dt, paused)
+    const sx = Math.round(focus.x / 24) * 24,
+      sz = Math.round(focus.z / 24) * 24
+    if (sun.target.position.x !== sx || sun.target.position.z !== sz) {
+      sun.target.position.set(sx, 0, sz)
+      sun.position.set(sx - 29, 53, sz + 24)
+      renderer.shadowMap.needsUpdate = true
+    }
+    for (const tile of tiles) {
+      const pos = tile.group.position
+      const visible =
+        Math.abs(pos.x - focus.x) < 56 + camera.right + 10 &&
+        Math.abs(pos.z - focus.z) < 44 + camera.top * 1.5 + 19
+      if (tile.group.visible !== visible) renderer.shadowMap.needsUpdate = true
+      tile.group.visible = visible
+      if (!visible) continue
+      tile.swim?.(elapsed)
+      tile.portal?.(elapsed)
+      tile.animate(elapsed)
+    }
+    trafficFocus.copy(player).sub(cityScene.group.position)
+    const traffic = cityScene.group.visible ? (cityScene.drive?.(dt, trafficFocus) ?? []) : []
+    events.audio?.update(
+      dt,
+      area === 'city' ? trafficFocus : player,
+      area === 'city' ? traffic : [],
+      moving && !riding,
+      running,
+    )
+    hunt.frame(dt, paused)
+    hunt.placeViews(actorViews)
     renderer.render(scene, camera)
     frame = requestAnimationFrame(draw)
   }
@@ -638,7 +761,21 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
   frame = requestAnimationFrame(draw)
   return {
     hunt,
-    walkTo: (dest: Point) => go(dest),
+    walkTo: (dest: Point) => go(worldPoint(area, dest)),
+    walkExit,
+    travel(id: Area, at: Point) {
+      const p = worldPoint(id, at)
+      if (!land.walkable(p.x, p.z)) return
+      player.set(p.x, land.elevation(p.x, p.z), p.z)
+      focus.copy(player)
+      changeArea(id)
+      hunt.travel()
+    },
+    progress(done: string[], found: string[]) {
+      journal = new Set(found)
+      lessons = new Set(done)
+      setItems(done)
+    },
     ringBell() {
       rung = elapsed
       rings.visible = true
@@ -658,7 +795,7 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
       const friendModel = locals.find((l) => l.e.id === 'park')?.model
       const friend = friendModel?.root
       if (!friend) return ''
-      const center = new T.Vector3(-27.66, 1.68, 16.85)
+      const center = new T.Vector3(-27.66, 1.68, 16.85 + origins.city.z)
       // Landscape postcard at a fixed aspect ratio, even on a portrait phone.
       const width = 7.23,
         height = 4.82
@@ -674,7 +811,7 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
       const poses = [hero.root.rotation.y, friend.rotation.y]
       try {
         renderer.setSize(1080, 720, false)
-        heroView.set(999, 999, 999)
+        actorViews.forEach((v) => v.set(999, 999, 999))
         if (ring) ring.visible = false
         player.set(center.x, 0, center.z + 0.73)
         friend.position.set(center.x, 0, center.z - 0.73)
@@ -710,10 +847,11 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
       if (value) stop()
       else conversation = false
     },
-    position: (): Point => ({ x: player.x, z: player.z }),
+    position: (): Point => localPoint(area, player),
     scale,
     dispose() {
       cancelAnimationFrame(frame)
+      finds.forEach((f) => f.el.remove())
       gates.forEach((g) => g.button.remove())
       hunt?.dispose()
       observer.disconnect()

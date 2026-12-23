@@ -5,6 +5,11 @@ import {
   BookOpen,
   Crosshair,
   CircleDot,
+  Zap,
+  HeartPulse,
+  Send,
+  ScrollText,
+  Sparkles,
   Bus,
   PawPrint,
   Bike,
@@ -32,12 +37,21 @@ import { avenues, cityBlocks, cityStart, roadWidth, streets } from './cityPlan'
 import { groveStart, trails } from './park'
 import { species, type Species } from './creatures'
 import { exits, trailsByArea, wild, type Exit } from './routes'
-import { range } from './wildlife'
+import { quests, fragmentId, completedId } from './expeditions'
+import { delays } from './wildlife'
 import './village.css'
 
-type Save = { done: string[]; area: Area; start: Point; caught: string[]; partner?: string }
+type Save = {
+  beaten: string[]
+  found: string[]
+  done: string[]
+  area: Area
+  start: Point
+  caught: string[]
+  partner?: string
+}
 type Panel = 'team' | 'map' | 'book' | Encounter | null
-const initial: Save = { done: [], area: 'grove', start: groveStart, caught: [] }
+const initial: Save = { beaten: [], found: [], done: [], area: 'grove', start: groveStart, caught: [] }
 function load(key: string, progressStorage: ExploreServices['storage']): Save {
   try {
     const data = JSON.parse(progressStorage.getItem(key) || 'null')
@@ -57,6 +71,12 @@ function load(key: string, progressStorage: ExploreServices['storage']): Save {
           : groveStart
     return {
       start,
+      beaten: species
+        .filter(
+          (s) => data.caught?.includes(s.id) || (Array.isArray(data.beaten) && data.beaten.includes(s.id)),
+        )
+        .map((s) => s.id),
+      found: Array.isArray(data.found) ? data.found.filter((k: unknown) => typeof k === 'string') : [],
       area,
       partner:
         visited && data.caught.includes(data.partner) && species.some((s) => s.id === data.partner)
@@ -76,12 +96,14 @@ function name(e: Encounter) {
 function Atlas({
   area,
   here,
+  found,
   done,
   caught,
   go,
   walk,
 }: {
   area: Area
+  found: string[]
   here: Point
   done: string[]
   caught: string[]
@@ -217,8 +239,24 @@ function Atlas({
               <path fill="#b68641" d="M-10 -10l9 -12 10 12zM-25 -7l6 -10 6 10zM10 -9l7 -10 7 10z" />
             </>
           )}
+          {quests[area].roads.map((d) => (
+            <path key={d} d={d} fill="none" stroke="#fdd895" strokeWidth="2.4" />
+          ))}
+          {quests[area].sites.map((site, i) => (
+            <g key={site.title} transform={'translate(' + site.x + ' ' + site.z + ')'}>
+              <circle
+                r="2.15"
+                fill={found.includes(fragmentId(area, i)) ? '#209564' : '#a35a19'}
+                stroke="#fff1bc"
+                strokeWidth=".45"
+              />
+              <text textAnchor="middle" fill="#fff" y="1.08" fontSize="3.3" fontWeight="bold">
+                {found.includes(fragmentId(area, i)) ? '✓' : '?'}
+              </text>
+            </g>
+          ))}
           {species
-            .filter((s) => s.area === area && !caught.includes(s.id))
+            .filter((s) => s.area === area && found.includes(s.id) && !caught.includes(s.id))
             .map((s) => (
               <circle key={s.id} cx={s.x} cy={s.z} r=".86" fill={s.coat} stroke="#fff9e9" strokeWidth=".35" />
             ))}
@@ -233,7 +271,7 @@ function Atlas({
             onClick={() => walk(gate)}
             style={{ left: 50 + (gate.x * 50) / b.x + '%', top: 50 + (gate.z * 50) / b.z + '%' }}
           >
-            ↗
+            {gate.x === 54 ? '→' : gate.x === -54 ? '←' : gate.z === 42 ? '↓' : '↑'}
           </button>
         ))}
         {list.map((e, i) => (
@@ -357,7 +395,19 @@ export default function VillageExplore({
     subscribeAudio: subscribeMasterAudio,
   } = services
   const key = 'taletalk-slot-' + slot + '-explore-v1'
-  const [{ area, done, start, caught, partner }, setSave] = useState(() => load(key, progressStorage))
+  const [{ area, done, start, caught, partner, found, beaten }, setSave] = useState(() =>
+    load(key, progressStorage),
+  )
+  const xp = beaten.length * 10
+  const level = 1 + Math.floor(xp / 50)
+  const [petHP, setPetHP] = useState(100)
+  const [cooldowns, setCooldowns] = useState<Record<string, number>>({})
+  const quest = quests[area],
+    giver = encounters.find((e) => e.id === quest.giver)!
+  const begun = done.includes(quest.giver),
+    solved = found.includes(completedId(area))
+  const pieces = quest.sites.map((s, i) => i).filter((i) => found.includes(fragmentId(area, i)))
+  const [order, setOrder] = useState<number[]>([])
   const [hp, setHp] = useState(100)
   const localSpecies = species.filter((s) => s.area === area)
   const team = species.filter((s) => caught.includes(s.id))
@@ -416,7 +466,7 @@ export default function VillageExplore({
   }
   const walkExit = (gate: Exit) => {
     close()
-    game.current?.walkTo(gate)
+    game.current?.walkExit(gate)
   }
   const choose = (id?: string) => {
     close()
@@ -439,18 +489,18 @@ export default function VillageExplore({
   useEffect(() => {
     ambience.current?.dialogue(!!who)
   }, [who])
-  const saveRef = useRef<Save>({ area, done, start, caught, partner })
+  const saveRef = useRef<Save>({ area, done, start, caught, partner, found, beaten })
   useEffect(() => {
-    game.current?.setItems(done)
-    saveRef.current = { area, done, caught, start, partner }
+    game.current?.progress(done, found)
+    saveRef.current = { area, done, caught, start, partner, found, beaten }
     const at = game.current?.position() ?? start
     progressStorage.setItem(key, JSON.stringify({ ...saveRef.current, start: at }))
-  }, [key, area, done, start, caught, partner, progressStorage])
+  }, [key, area, done, start, caught, partner, found, beaten, progressStorage])
 
   useEffect(() => {
     const persist = () => {
       const save = saveRef.current
-      if (game.current && area === save.area)
+      if (game.current)
         progressStorage.setItem(key, JSON.stringify({ ...save, start: game.current.position() }))
     }
     let cancelled = false
@@ -466,13 +516,22 @@ export default function VillageExplore({
             setSave((prev) => (prev.partner === id ? prev : { ...prev, partner: id }))
           },
           onHealth: setHp,
-          onExit(gate) {
+          beaten: saveRef.current.beaten,
+          onWin(id) {
+            setSave((prev) => (prev.beaten.includes(id) ? prev : { ...prev, beaten: [...prev.beaten, id] }))
+          },
+          onPet: setPetHP,
+          onCooldown(name, remaining) {
+            setCooldowns((prev) => ({ ...prev, [name]: remaining }))
+          },
+          onFind(id) {
+            setSave((prev) => (prev.found.includes(id) ? prev : { ...prev, found: [...prev.found, id] }))
+          },
+          onExit(next, position) {
+            setOrder([])
             setRiding(false)
-            setNear(undefined)
             setDest(undefined)
-            setZone('')
-            setHp(100)
-            setSave((prev) => ({ ...prev, area: gate.to, start: { ...gate.arrival } }))
+            setSave((prev) => ({ ...prev, area: next, start: position }))
           },
           onCatch(id) {
             setSave((prev) => (prev.caught.includes(id) ? prev : { ...prev, caught: [...prev.caught, id] }))
@@ -492,7 +551,7 @@ export default function VillageExplore({
             setPanel(e)
           },
         })
-        game.current.setItems(saveRef.current.done)
+        game.current.progress(saveRef.current.done, saveRef.current.found)
         game.current.sprint(sprintPreference.current)
       } catch (err) {
         console.error('Unable to render Explore', err)
@@ -509,7 +568,7 @@ export default function VillageExplore({
       game.current = null
     }
     // Sprint changes are applied to the active world by the separate control.
-  }, [area, start, key, progressStorage])
+  }, [key, progressStorage])
   useEffect(() => {
     game.current?.ride(riding)
   }, [riding])
@@ -542,7 +601,7 @@ export default function VillageExplore({
           cancel()
           setPanel(null)
         } else onMenu?.()
-      } else if (hunting && !who && event.code === 'KeyQ') {
+      } else if (!who && event.code === 'KeyQ') {
         event.preventDefault()
         cancel()
         setPanel(panel === 'team' ? null : 'team')
@@ -598,26 +657,26 @@ export default function VillageExplore({
   function travel(destination?: Area) {
     close()
     if (!destination) return
-    setRiding(false)
     if (area === 'city') cityReturn.current = game.current?.position() ?? cityStart
-    setNear(undefined)
-    setDest(undefined)
-    setZone('')
-    setHp(100)
-    setSave({
-      partner,
-      area: destination,
-      done,
-      caught,
-      start:
-        destination === 'grove'
-          ? groveStart
-          : destination === 'city'
-            ? cityReturn.current
-            : destination === 'egypt'
-              ? { x: 0, z: 0.6 }
-              : { x: 13, z: 0.7 },
-    })
+    const at =
+      destination === 'grove'
+        ? groveStart
+        : destination === 'city'
+          ? cityReturn.current
+          : destination === 'egypt'
+            ? { x: 0, z: 0.6 }
+            : { x: 13, z: 0.7 }
+    game.current?.travel(destination, at)
+  }
+  function buildWord(i: number) {
+    const sequence = [...order, i]
+    setOrder(sequence)
+    const word = sequence.map((j) => quest.word[0][j]).join('')
+    if (word === quest.word[0]) {
+      setSave((prev) => ({ ...prev, found: [...prev.found, completedId(area)] }))
+      chime(false)
+      say(quest.word)
+    }
   }
   const scriptToggle = (
     <button
@@ -662,43 +721,43 @@ export default function VillageExplore({
   )
   return (
     <main data-word-guide-exclude className="bv-game" aria-label="Journey">
-      <div ref={host} className="bv-view" key={area} />
+      <div ref={host} className="bv-view" />
       {error && (
         <div className="bv-error">
           This 3D area needs WebGL 2. Turn on hardware acceleration and reopen Explore.
         </div>
       )}
       <div className="bv-labels" hidden={!!panel || !zone}>
-        {encounters
-          .filter((e) => e.area === area)
-          .map((e) => (
-            <button
-              key={e.id}
-              ref={(el) => {
-                if (el) labels.current.set(e.id, el)
-                else labels.current.delete(e.id)
-              }}
-              aria-label={e.role}
-              title={e.role}
-              className={'bv-pin' + (e.travel ? ' portal' : '') + (near?.id === e.id ? ' close' : '')}
-              onClick={() => go(e)}
-            >
-              {done.includes(e.id) ? (
-                <Check size={14} />
-              ) : e.travel ? (
-                area === 'grove' ? (
-                  <Bus size={14} />
-                ) : (
-                  <Hourglass size={14} />
-                )
-              ) : e.look === 'object' ? (
-                <MapPin size={14} />
+        {encounters.map((e) => (
+          <button
+            key={e.id}
+            ref={(el) => {
+              if (el) labels.current.set(e.id, el)
+              else labels.current.delete(e.id)
+            }}
+            aria-label={e.role}
+            title={e.role}
+            className={'bv-pin' + (e.travel ? ' portal' : '') + (near?.id === e.id ? ' close' : '')}
+            onClick={() => go(e)}
+          >
+            {quests[e.area].giver === e.id && !done.includes(e.id) ? (
+              <b className="bv-bang">!</b>
+            ) : done.includes(e.id) ? (
+              <Check size={14} />
+            ) : e.travel ? (
+              area === 'grove' ? (
+                <Bus size={14} />
               ) : (
-                <MessageCircle size={14} />
-              )}
-              <span lang="ko">{e.name}</span>
-            </button>
-          ))}
+                <Hourglass size={14} />
+              )
+            ) : e.look === 'object' ? (
+              <MapPin size={14} />
+            ) : (
+              <MessageCircle size={14} />
+            )}
+            <span lang="ko">{e.name}</span>
+          </button>
+        ))}
       </div>
       <header className="bv-header">
         <div className="bv-place">
@@ -735,7 +794,28 @@ export default function VillageExplore({
           </button>
         </nav>
       </header>
-      {hunting && !panel && (
+      {!panel && (
+        <button
+          className={'bv-tracker' + (solved ? ' solved' : '')}
+          onClick={() => setPanel('map')}
+          title="Open local quest"
+        >
+          <ScrollText size={20} />
+          <span>
+            <b>{solved ? quest.word[0] : begun ? 'Find the ' + quest.word[2] : 'Word hunt'}</b>
+            <small>
+              {solved
+                ? 'Complete'
+                : !begun
+                  ? 'Talk to ' + name(giver)
+                  : pieces.length === quest.sites.length
+                    ? 'Arrange syllables'
+                    : pieces.length + ' / ' + quest.sites.length + ' syllables'}
+            </small>
+          </span>
+        </button>
+      )}
+      {!panel && (
         <div className="bv-vitals" aria-label="Battle status">
           <div>
             <span>♥</span> <b>{hp}</b>
@@ -754,86 +834,114 @@ export default function VillageExplore({
           {active && (
             <button onClick={() => setPanel('team')} title="Change companion">
               <i style={{ background: active.coat }} />
-              {active.ko} · {active.id}
+              {active.ko} · {active.id} {petHP}
             </button>
+          )}
+          {active && (
+            <div
+              className="bv-life pet"
+              role="meter"
+              aria-label="Companion health"
+              aria-valuenow={petHP}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div style={{ width: petHP + '%' }} />
+            </div>
           )}
         </div>
       )}
       {!panel && (
-        <footer className={'bv-foot' + (hunting ? ' bv-park' : '')}>
-          {hunting && (
-            <div className="bv-tools">
-              <button
-                aria-label="Shoot"
-                title="Aim at a creature, then fire. Without a pointer, shoot straight ahead."
-                aria-keyshortcuts="Space"
-                onClick={() => game.current?.hunt?.autoFire()}
-              >
-                <Crosshair size={19} /> Shoot <kbd>Space</kbd>
-              </button>
-              <button
-                aria-label="Throw ball"
-                title="Catch a weakened creature"
-                aria-keyshortcuts="F"
-                onClick={() => game.current?.hunt?.capture()}
-              >
-                <CircleDot size={19} /> Throw ball <kbd>F</kbd>
-              </button>
-              <button
-                aria-label="Creature collection"
-                title="Deploy a companion (Q)"
-                onClick={() => setPanel('team')}
-              >
-                <PawPrint size={17} />
-                Team {caught.length}/{species.length} <kbd>Q</kbd>
-              </button>
+        <footer className="bv-foot bv-actions">
+          {dest ? (
+            <button className="bv-talk" aria-label="Stop walking" onClick={() => game.current?.stop()}>
+              <Footprints size={15} />
+              {name(dest)} <X size={15} />
+            </button>
+          ) : near ? (
+            <button className="bv-talk" onClick={() => go(near)}>
+              <kbd>E</kbd>
+              {name(near)} <ChevronRight size={16} />
+            </button>
+          ) : null}
+          <div className="bv-dock">
+            <div className="bv-belt" role="group" aria-label="Abilities">
+              {(
+                [
+                  ['laser', 'Laser', 'Aim and fire · Space or right-click', Crosshair],
+                  ['catch', 'Throw ball', 'Catch a weakened creature · F', CircleDot],
+                  [
+                    'throw',
+                    active ? 'Recall' : 'Throw companion',
+                    active ? 'Recall ' + active.id : 'Send your companion ahead',
+                    Send,
+                  ],
+                  ['pulse', 'Power shot', 'Fire a stronger laser for 23 damage', Zap],
+                  ['heal', 'Mend', 'Restore 35 health to you and your companion', HeartPulse],
+                  ['team', 'Creature collection', 'Select a companion or practise words', PawPrint],
+                ] as const
+              ).map(([id, label, hint, Icon], index) => {
+                const remaining = cooldowns[id] ?? 0
+                return (
+                  <button
+                    key={id}
+                    className={'bv-slot ' + id}
+                    aria-label={label}
+                    data-tip={label + ' · ' + hint}
+                    title={hint}
+                    aria-pressed={id === 'throw' ? !!active : undefined}
+                    onClick={() =>
+                      id === 'team' || (id === 'throw' && !caught.length)
+                        ? setPanel('team')
+                        : game.current?.hunt.use(index + 1, true)
+                    }
+                  >
+                    {id === 'catch' ? (
+                      <svg viewBox="0 0 36 36" aria-hidden="true">
+                        <circle cx="18" cy="18" r="15" fill="#fff1b7" stroke="#432644" strokeWidth="2" />
+                        <path d="M3 18 A15 15 0 0 1 33 18Z" fill="#f35128" stroke="#432644" strokeWidth="2" />
+                        <path
+                          d="M10 12Q12 8 17 8"
+                          stroke="white"
+                          fill="none"
+                          strokeWidth="2.6"
+                          strokeLinecap="round"
+                        />
+                        <circle cx="18" cy="18" r="6" fill="#5cf6e7" stroke="#432644" strokeWidth="3" />
+                      </svg>
+                    ) : (
+                      <Icon size={29} strokeWidth={2.25} />
+                    )}
+                    <kbd>{id === 'team' ? 'Q' : index + 1}</kbd>
+                    {remaining > 0 && (
+                      <em
+                        style={{
+                          background:
+                            'conic-gradient(#101528dc ' +
+                            Math.min(100, (remaining / delays[id]) * 100) +
+                            '%, #161a2452 0)',
+                        }}
+                      >
+                        {remaining < 1 ? remaining.toFixed(1) : Math.ceil(remaining)}
+                      </em>
+                    )}
+                    {id === 'team' && <small>{caught.length}</small>}
+                  </button>
+                )
+              })}
             </div>
-          )}
-          <div className="bv-help">
-            {dest ? (
-              <>
-                <Footprints size={18} />
-                {riding ? 'Cycling' : 'Walking'} to {name(dest)}
-                <button aria-label="Stop walking" onClick={() => game.current?.stop()}>
-                  <X size={16} />
-                </button>
-              </>
-            ) : near ? (
-              <button className="bv-talk" onClick={() => go(near)}>
-                <kbd>E</kbd>
-                {near.look === 'object' ? 'Use' : 'Talk to'} {name(near)} <ChevronRight size={18} />
-              </button>
-            ) : hunting ? (
-              <>
-                {localSpecies.every((s) => caught.includes(s.id)) ? (
-                  'Area cleared! Open the map to find another trail.'
-                ) : (
-                  <>
-                    <span className="bv-desktop">
-                      WASD to move <i /> Aim and right-click <i />
-                    </span>{' '}
-                    {window.matchMedia('(pointer:coarse)').matches
-                      ? 'Tap a creature to shoot'
-                      : 'Q for companions'}{' '}
-                    · {range} m
-                  </>
-                )}
-              </>
-            ) : (
-              <>
-                <span className="bv-desktop">
-                  <kbd>WASD</kbd> Move <i /> <kbd>E</kbd> Interact <i />
-                </span>
-                <Footprints size={17} />{' '}
-                {window.matchMedia('(pointer:coarse)').matches
-                  ? riding
-                    ? 'Tap to ride or talk'
-                    : 'Tap to walk or talk'
-                  : riding
-                    ? 'Click to ride or talk'
-                    : 'Click to walk or talk'}
-              </>
-            )}
+            <div
+              className="bv-xp"
+              title={xp + ' XP earned'}
+              role="progressbar"
+              aria-label="Experience"
+              aria-valuenow={xp % 50}
+              aria-valuemax={50}
+            >
+              <i style={{ width: (xp % 50) * 2 + '%' }} />
+              <b>Lv {level}</b>
+              <span>{xp % 50} / 50 XP</span>
+            </div>
           </div>
           {canRide && (
             <button
@@ -956,6 +1064,62 @@ export default function VillageExplore({
             )}
             {panel === 'map' && (
               <>
+                <section className="bv-hunt">
+                  <strong>
+                    <Sparkles size={16} /> {name(giver)} · {quest.word[2]}
+                  </strong>
+                  {!begun ? (
+                    <button className="bv-errand" onClick={() => go(giver)}>
+                      Talk to {name(giver)} <ChevronRight size={16} />
+                    </button>
+                  ) : solved ? (
+                    <div className="bv-solved">
+                      <Check size={18} />
+                      {quest.word[0]} {roman && quest.word[1]} · {quest.word[2]} {listen(quest.word)}
+                    </div>
+                  ) : pieces.length < quest.sites.length ? (
+                    <>
+                      <p>Explore the marked places and collect the golden syllables.</p>
+                      <div>
+                        {quest.sites.map((site, i) => (
+                          <button
+                            key={site.title}
+                            className="bv-errand"
+                            disabled={pieces.includes(i)}
+                            onClick={() => {
+                              close()
+                              game.current?.walkTo(site)
+                            }}
+                          >
+                            {pieces.includes(i) ? quest.word[0][i] + ' ✓' : '?'} {site.title}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <p>
+                        Put the syllables in order to spell “{quest.word[2]}”. {listen(quest.word)}
+                      </p>
+                      <strong lang="ko">{order.map((j) => quest.word[0][j]).join('') || '···'}</strong>
+                      <div>
+                        {[...pieces].reverse().map((i) => (
+                          <button
+                            className="bv-deploy"
+                            key={i}
+                            disabled={order.includes(i)}
+                            onClick={() => buildWord(i)}
+                          >
+                            {quest.word[0][i]}
+                          </button>
+                        ))}
+                        <button className="bv-errand" onClick={() => setOrder([])}>
+                          {order.length === pieces.length ? 'Try again' : 'Reset'}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </section>
                 <p>Choose a stop to {riding ? 'cycle' : 'walk'} there. The orange dot marks your position.</p>
                 {area === 'village' &&
                   errands.map((e) => (
@@ -992,6 +1156,7 @@ export default function VillageExplore({
                 <Atlas
                   area={area}
                   caught={caught}
+                  found={found}
                   done={done}
                   go={go}
                   walk={walkExit}
@@ -1009,18 +1174,24 @@ export default function VillageExplore({
                     <p>
                       {localSpecies.every((s) => caught.includes(s.id))
                         ? 'Area complete. Choose a creature to hear its Korean name.'
-                        : 'Pick a creature to walk to its coloured dot. Shoot until it says Ready, then throw a ball.'}
+                        : 'Explore to reveal creatures. Weaken one with your laser, then throw a ball.'}
                     </p>
                     <div className="bv-species">
                       {localSpecies.map((s) => {
-                        const found = caught.includes(s.id)
+                        const owned = caught.includes(s.id)
+                        if (!owned && !found.includes(s.id))
+                          return (
+                            <div className="bv-unknown" key={s.id}>
+                              ? · Undiscovered
+                            </div>
+                          )
                         return (
                           <button
                             key={s.id}
-                            className={found ? 'found' : ''}
-                            aria-label={(found ? 'Caught ' : 'Find ') + s.id}
+                            className={owned ? 'found' : ''}
+                            aria-label={(owned ? 'Caught ' : 'Find ') + s.id}
                             onClick={() => {
-                              if (!found) {
+                              if (!owned) {
                                 close()
                                 game.current?.walkTo({ x: s.x + 1.93, z: s.z })
                               }
@@ -1028,7 +1199,7 @@ export default function VillageExplore({
                             }}
                           >
                             <span style={{ background: s.coat }}>
-                              {found ? <Check size={16} /> : <Footprints size={15} />}
+                              {owned ? <Check size={16} /> : <Footprints size={15} />}
                             </span>
                             <span>
                               <strong lang="ko">{s.ko}</strong> {roman && <small>{s.reading}</small>}
@@ -1045,6 +1216,14 @@ export default function VillageExplore({
                 )}
               </>
             )}
+            {panel === 'book' &&
+              Object.entries(quests)
+                .filter(([a]) => found.includes(completedId(a as Area)))
+                .map(([a, q]) => (
+                  <div key={a} className="bv-learned">
+                    {phrase(q.word)}
+                  </div>
+                ))}
             {panel === 'book' && (
               <div className="bv-book">
                 {scriptToggle}
@@ -1085,6 +1264,12 @@ export default function VillageExplore({
                     <span lang="ko">{who.answer[0]}</span> {who.answer[2]} {listen(who.answer)}
                   </div>
                   {phrase(who.reply)}
+                  {who.id === quest.giver && !solved && (
+                    <button className="bv-quest-offer" onClick={() => setPanel('map')}>
+                      <ScrollText size={19} /> Help me find the syllables for “{quest.word[2]}”.{' '}
+                      <ChevronRight size={18} />
+                    </button>
+                  )}
                   <div className="bv-feedback">
                     <Check size={18} />
                     <span>

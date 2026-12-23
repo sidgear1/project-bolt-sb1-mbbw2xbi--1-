@@ -2,9 +2,13 @@ import * as T from 'three'
 import { creature, species, type Species } from './creatures'
 import type { person } from './people'
 import type { exploreAudio } from './streetAudio'
-import { distance, type Terrain } from './terrain'
+import { distance } from './terrain'
 import type { Point } from './lessons'
 
+import type { Landscape } from './landscape'
+import { worldPoint } from './routes'
+
+export const delays: Record<string, number> = { laser: 0.9, catch: 1.35, throw: 2, pulse: 5, heal: 12 }
 export const range = 7.5
 type Options = {
   host: HTMLElement
@@ -12,7 +16,13 @@ type Options = {
   camera: T.OrthographicCamera
   scene: T.Scene
   hero: ReturnType<typeof person>
-  land: Terrain
+  land: Landscape
+  onFind: (id: string) => void
+  beaten: string[]
+  onWin: (id: string) => void
+  aimAt: (angle: number) => void
+  onPet: (hp: number) => void
+  onCooldown: (name: string, remaining: number) => void
   stop: () => void
   caught: string[]
   partner?: string
@@ -24,7 +34,8 @@ type Options = {
 
 function spawn(scene: T.Scene, host: HTMLElement, animal: Species) {
   const model = creature(animal)
-  model.position.set(animal.x, 0.7, animal.z)
+  const home = worldPoint(animal.area, animal)
+  model.position.set(home.x, 0.7, home.z)
   const shadow = new T.Mesh(
     new T.CircleGeometry(0.65, 32),
     new T.MeshBasicMaterial({ color: '#244e3a', transparent: true, opacity: 0.27, depthWrite: false }),
@@ -45,6 +56,7 @@ function spawn(scene: T.Scene, host: HTMLElement, animal: Species) {
   host.append(label)
   return {
     animal,
+    home,
     model,
     shadow,
     label,
@@ -71,15 +83,20 @@ export function wildlife({
   stop,
   caught,
   partner,
+  aimAt,
   onHealth,
+  onPet,
+  onCooldown,
+  onFind,
+  beaten,
+  onWin,
   onPartner,
   onCatch,
   audio,
 }: Options) {
   const collection = new Set(caught)
-  const items = species
-    .filter((s) => s.area === land.area && !collection.has(s.id))
-    .map((s) => spawn(scene, host, s))
+  const items = species.filter((s) => !collection.has(s.id)).map((s) => spawn(scene, host, s))
+  for (const c of items) if (beaten.includes(c.animal.id)) c.hp = 0
   const player = hero.root.position
   const ray = new T.Raycaster()
   const plane = new T.Plane(up, -0.75)
@@ -119,19 +136,21 @@ export function wildlife({
   const beam = new T.Mesh(new T.CylinderGeometry(1, 1, 1, 8), light)
   const core = new T.Mesh(beam.geometry, new T.MeshBasicMaterial({ color: '#ff6965' }))
   const dot = new T.Mesh(sphere, glow)
-  const radius = new T.Mesh(
-    new T.RingGeometry(range - 0.055, range, 120),
-    new T.MeshBasicMaterial({
-      color: '#ff6868',
-      transparent: true,
-      opacity: 0.83,
-      depthWrite: false,
-      side: T.DoubleSide,
-    }),
+  scene.add(beam, core, dot)
+  const wave = new T.Mesh(
+    new T.RingGeometry(0.9, 1, 48),
+    new T.MeshBasicMaterial({ transparent: true, side: T.DoubleSide, depthWrite: false }),
   )
-  radius.rotation.x = -Math.PI / 2
-  scene.add(beam, core, dot, radius)
-
+  wave.rotation.x = -Math.PI / 2
+  wave.visible = false
+  scene.add(wave)
+  let waveAt = -10
+  function ripple(p: T.Vector3, color: string) {
+    waveAt = time
+    wave.position.copy(p)
+    wave.position.y = 0.12 + land.elevation(p.x, p.z)
+    wave.material.color.set(color)
+  }
   const ball = new T.Group()
   for (const [size, y, material] of [
     [0.28, 0, casing],
@@ -183,8 +202,12 @@ export function wildlife({
     trigger = false,
     keyboard = false,
     paused = false
-  let nextShot = 0,
-    health = 100,
+  const readyAt: Record<string, number> = {}
+  const cooling: Record<string, number> = {}
+  function startDelay(name: string) {
+    readyAt[name] = time + delays[name]
+  }
+  let health = 100,
     lastDamage = -10,
     lastFight = -10,
     nextHeal = 0
@@ -199,6 +222,7 @@ export function wildlife({
     from: T.Vector3
     to: T.Vector3
     victim?: Critter
+    pet?: ReturnType<typeof creature>
     power: number
   }[] = []
   const ember = new T.MeshBasicMaterial({ color: '#ff672a' })
@@ -217,16 +241,32 @@ export function wildlife({
   function damageNumber(at: T.Vector3, value: number, kind: 'laser' | 'ally' | 'enemy') {
     const el = document.createElement('div')
     el.className = 'bv-damage ' + kind
-    el.textContent = '−' + value
+    el.textContent = String(value)
     const point = at.clone()
     // Keep hits above the name plate at every camera zoom.
     point.y += kind === 'enemy' ? 2.45 : 1.38
     host.append(el)
     floats.push({ el, point, start: time })
   }
-  function deploy(id?: string) {
+  let petHP = 100,
+    lastPet: string | undefined = partner
+  const petLife = new Map<string, number>()
+  let deployed: string | undefined
+  let toss: { from: T.Vector3; to: T.Vector3; start: number } | undefined
+  const lastPlayer = player.clone()
+  const heading = new T.Vector3(0, 0, 1)
+  let stride = 0,
+    pace = 0
+  function deploy(id?: string, restore = false) {
+    if (!restore && (flight || toss)) return
+    if (id && !restore && time < readyAt.throw) {
+      message('Companion resting')
+      return
+    }
     const animal = species.find((a) => a.id === id)
     if (id && (!animal || !collection.has(id))) return
+    if (deployed) petLife.set(deployed, petHP)
+    deployed = id
     if (buddy) buddy.visible = false
     buddy = undefined
     trail = []
@@ -240,14 +280,31 @@ export function wildlife({
       }
       buddy.visible = true
       buddy.position.copy(player)
-      buddy.position.y = 0.79
+      buddy.position.y = player.y + 0.72
+      lastPet = animal.id
+      petHP = petLife.get(animal.id) ?? 100
+      onPet(petHP)
+      if (!restore) {
+        const angle = hero.root.rotation.y
+        const destination = new T.Vector3(
+          player.x + Math.sin(angle) * 2.65,
+          0.72,
+          player.z + Math.cos(angle) * 2.65,
+        )
+        if (!land.clear(player, destination)) destination.copy(player)
+        destination.y = land.elevation(destination.x, destination.z) + 0.72
+        toss = { from: player.clone().add(new T.Vector3(0, 1, 0)), to: destination, start: time }
+        buddy.visible = false
+        startDelay('throw')
+        audio?.parkSound('throw')
+      }
       nextHelp = time + 0.18
       replan = time
-      message(animal.ko + ' · ' + animal.id + ' joined you')
+      if (!restore) message(animal.ko + ' · ' + animal.id + ' joined you')
     }
     onPartner(animal?.id)
   }
-  if (partner) deploy(partner)
+  if (partner) deploy(partner, true)
   function strike(c: Critter, power: number, kind: 'laser' | 'ally') {
     if (!c.hp || !c.model.visible) return
     const value = Math.min(power, c.hp)
@@ -257,7 +314,8 @@ export function wildlife({
     c.angry = time + 7
     if (!Number.isFinite(c.attack)) c.attack = time + 0.26
     if (!c.hp) {
-      message('Ready! Press F to catch ' + c.animal.ko + ' · ' + c.animal.id, 2.25)
+      onWin(c.animal.id)
+      message('+10 XP  ·  ' + c.animal.ko + '  ·  Ready to catch', 2.25)
       audio?.parkSound('ready')
       if (target === c) target = undefined
       trigger = keyboard = false
@@ -277,6 +335,7 @@ export function wildlife({
       to: to.clone(),
       power,
       victim,
+      pet: victim ? undefined : buddy,
     })
   }
   function fight(dt: number) {
@@ -288,36 +347,83 @@ export function wildlife({
       if (time >= c.attack && reachable(c.at)) {
         c.attack = time + 1.54
         c.cast = time
-        launch(c.at, new T.Vector3(player.x, 0.93, player.z), 7 + c.animal.hits)
+        if (!toss)
+          launch(
+            c.at,
+            buddy?.position ?? new T.Vector3(player.x, player.y + 0.93, player.z),
+            7 + c.animal.hits,
+          )
       }
     }
-    if (buddy) {
+    const mx = player.x - lastPlayer.x,
+      mz = player.z - lastPlayer.z
+    if (Math.hypot(mx, mz) > 0.001) heading.set(mx, 0, mz).normalize()
+    lastPlayer.copy(player)
+    if (toss && buddy) {
+      const f = Math.min(1, (time - toss.start) / 0.51)
+      ball.visible = true
+      ball.scale.setScalar(0.87)
+      ball.position.lerpVectors(toss.from, toss.to, f)
+      ball.position.y += Math.sin(Math.PI * f) * 1.6
+      ball.rotation.x = f * Math.PI * 2
+      if (f === 1) {
+        buddy.position.copy(toss.to)
+        buddy.visible = true
+        ball.visible = false
+        toss = undefined
+        pop(buddy.position)
+        replan = time
+      }
+    }
+    if (buddy && !toss) {
       const p = buddy.position
-      const goal = { x: player.x - 1.42, z: player.z + 0.81 }
+      const focus = target && target.hp && reachable(target.at) ? target : undefined
       if (time >= replan) {
-        replan = time + 0.21
-        const follow = land.walkable(goal.x, goal.z) ? goal : player
+        replan = time + 0.14
+        const aim = focus ? focus.at.clone().sub(player).setY(0).normalize() : heading
+        const lead = focus ? Math.min(3.3, Math.max(1, distance(player, focus.at) - 1.4)) : 2.04
+        const side = focus ? 0.32 : 0.82
+        const goal = { x: player.x + aim.x * lead + aim.z * side, z: player.z + aim.z * lead - aim.x * side }
+        const follow =
+          land.walkable(goal.x, goal.z) && land.clear(player, goal) ? goal : { x: player.x, z: player.z }
         trail = land.clear(p, follow) ? [follow] : land.path(p, follow)
       }
       const next = trail[0]
+      let yaw = buddy.rotation.y
+      let travelled = 0
       if (next) {
         const d = distance(p, next)
-        const f = Math.min(1, (dt * 9.5) / Math.max(0.01, d))
-        p.x += (next.x - p.x) * f
-        p.z += (next.z - p.z) * f
-        if (d < 0.16) trail.shift()
+        pace = T.MathUtils.damp(pace, Math.min(12, d * 6), 12, dt)
+        travelled = Math.min(dt * pace, d)
+        if (d > 0.018) {
+          yaw = Math.atan2(next.x - p.x, next.z - p.z)
+          p.x += ((next.x - p.x) * travelled) / d
+          p.z += ((next.z - p.z) * travelled) / d
+        }
+        if (d < 0.09) trail.shift()
       }
-      if (distance(p, player) > 10) {
+      if (distance(p, player) > 15) {
         p.copy(player)
         trail = []
         replan = time
       }
-      p.y = 0.83 + 0.11 * Math.sin(time * 5) + 0.37 * Math.max(0, 1 - (time - allyCast) * 4)
+      if (focus) yaw = Math.atan2(focus.at.x - p.x, focus.at.z - p.z)
+      const delta = yaw - buddy.rotation.y
+      const facing =
+        buddy.rotation.y + Math.atan2(Math.sin(delta), Math.cos(delta)) * (1 - Math.exp(-dt * 13))
+      stride += travelled * 3.93
+      const weight = Math.min(1, travelled / Math.max(0.001, dt * 2))
+      buddy.step(stride, weight, time)
+      const ground = land.elevation(p.x, p.z)
+      p.y = ground + (buddy.air ? 1.06 + 0.05 * Math.sin(time * 3) : 0.7)
       companionRing.visible = true
-      companionRing.position.set(p.x, 0.056, p.z)
-      const focus = target && target.hp && reachable(target.at) ? target : undefined
-      const look = focus?.at ?? player
-      buddy.rotation.set(-0.42, Math.atan2(look.x - p.x, look.z - p.z), 0.067 * Math.sin(time * 4), 'YXZ')
+      companionRing.position.set(p.x, ground + 0.056, p.z)
+      buddy.rotation.set(
+        -0.087 - 0.11 * Math.max(0, 1 - (time - allyCast) * 5),
+        facing,
+        Math.sin(stride) * weight * 0.033,
+        'YXZ',
+      )
       if (
         focus &&
         time >= nextHelp &&
@@ -339,7 +445,21 @@ export function wildlife({
       bolts.splice(i, 1)
       if (bolt.victim) {
         if (distance(bolt.victim.at, bolt.to) < 1.07) strike(bolt.victim, bolt.power, 'ally')
-      } else if (distance(player, bolt.to) < 0.97) {
+      } else if (bolt.pet) {
+        if (buddy === bolt.pet && !toss && distance(buddy.position, bolt.to) < 1.12) {
+          const hit = Math.min(petHP, bolt.power)
+          petHP -= hit
+          lastFight = time
+          damageNumber(buddy.position, hit, 'enemy')
+          onPet(petHP)
+          if (!petHP) {
+            deploy()
+            if (lastPet) petLife.set(lastPet, 100)
+            readyAt.throw = time + 8
+            message('Companion resting · 8s')
+          }
+        }
+      } else if (!buddy && distance(player, bolt.to) < 0.97) {
         const hit = Math.min(health, bolt.power)
         damageNumber(player, hit, 'enemy')
         lastDamage = lastFight = time
@@ -361,7 +481,6 @@ export function wildlife({
           }
           target = undefined
           player.copy(checkpoint)
-          if (buddy) buddy.position.copy(player)
           trail = []
           replan = time
           health = 100
@@ -372,8 +491,12 @@ export function wildlife({
       } else pop(bolt.to, 0.58)
     }
     if (time - lastDamage > 0.23) host.classList.remove('bv-hurt')
-    if (health < 100 && time - lastFight > 5 && time >= nextHeal) {
+    if ((health < 100 || (buddy && petHP < 100)) && time - lastFight > 5 && time >= nextHeal) {
       nextHeal = time + 0.4
+      if (buddy) {
+        petHP = Math.min(100, petHP + 4)
+        onPet(petHP)
+      }
       health = Math.min(100, health + 4)
       onHealth(health)
     }
@@ -386,7 +509,7 @@ export function wildlife({
     return items.find((c) => c.model.visible && ray.ray.distanceToPoint(c.at) < 0.69)
   }
   function capture() {
-    if (paused || flight) return
+    if (paused || flight || toss || time < readyAt.catch) return
     const selected = hover()
     const ready = items.filter((c) => c.model.visible && !c.hp && reachable(c.at))
     const item =
@@ -404,14 +527,16 @@ export function wildlife({
     stop()
     trigger = keyboard = false
     until = 0
+    startDelay('catch')
     flight = { item, start: time }
     ball.visible = true
     audio?.parkSound('throw')
   }
 
-  function shoot() {
-    if (paused || flight || time < nextShot) return
+  function shoot(pulse = false) {
+    if (paused || flight || time < readyAt.laser || (pulse && time < readyAt.pulse)) return
     const selected = hover()
+    if (selected && !reachable(selected.at)) return
     if (selected && !selected.hp) {
       message('Ready! Press F or throw a ball')
       trigger = keyboard = false
@@ -436,30 +561,55 @@ export function wildlife({
       length = along
       victim = c
     }
-    impact.set(player.x + dx * length, victim?.at.y ?? 0.8, player.z + dz * length)
-    if (!land.unobstructed(player, impact)) {
-      let lo = 0,
-        hi = 1
-      for (let j = 0; j < 10; j++) {
-        const mid = (lo + hi) / 2
-        if (land.unobstructed(player, end.lerpVectors(player, impact, mid))) lo = mid
-        else hi = mid
-      }
-      impact.lerpVectors(player, impact, lo)
-      victim = undefined
-      if (selected) message('Blocked · Find a clear shot', 0.85)
-    } else if (selected && !reachable(selected.at)) message('Move closer · 7.5 m range', 0.85)
-    nextShot = time + 0.29
+    if (!victim) return
+    impact.set(player.x + dx * length, victim.at.y, player.z + dz * length)
+    if (!land.unobstructed(player, impact)) return
+    startDelay('laser')
+    if (pulse) {
+      startDelay('pulse')
+      ripple(victim.at, '#ffd44a')
+    }
     flash = time
     stop()
+    aimAt(angle)
     hero.root.rotation.y = angle
     hero.arm.rotation.set(-1.39, 0, 0.088)
     audio?.parkSound('laser')
-    if (victim) {
-      until = 0
-      lastHit = target = victim
-      strike(victim, 10, 'laser')
-    } else pop(impact, 0.46)
+    until = 0
+    lastHit = target = victim
+    strike(victim, pulse ? 23 : 10, 'laser')
+  }
+
+  let armed = 0
+  const discovered = new Set<string>()
+  function use(slot: number, fromBar = false) {
+    if (paused || flight) return
+    if (fromBar && (slot === 1 || slot === 4)) {
+      if (time < readyAt.laser || (slot === 4 && time < readyAt.pulse)) return
+      armed = armed === slot ? 0 : slot
+      canvas.dataset.aim = String(armed)
+      return
+    }
+    armed = 0
+    canvas.dataset.aim = '0'
+    if (slot === 1) shoot()
+    if (slot === 2) capture()
+    if (slot === 3) {
+      if (buddy) deploy()
+      else if (collection.size) deploy(lastPet ?? Array.from(collection).at(-1))
+      else message('Catch a creature first')
+    }
+    if (slot === 4) shoot(true)
+    if (slot === 5 && !(time < readyAt.heal) && (health < 100 || (buddy && petHP < 100))) {
+      startDelay('heal')
+      health = Math.min(100, health + 35)
+      onHealth(health)
+      if (buddy) {
+        petHP = Math.min(100, petHP + 35)
+        onPet(petHP)
+      }
+      ripple(player, '#44ffad')
+    }
   }
 
   const pointer = (ev: PointerEvent) => {
@@ -476,6 +626,8 @@ export function wildlife({
   }
   const reset = () => {
     leave()
+    armed = 0
+    canvas.dataset.aim = '0'
     keyboard = false
   }
   const context = (e: Event) => e.preventDefault()
@@ -544,6 +696,19 @@ export function wildlife({
     paused = isPaused
     if (paused) reset()
     else time += dt
+    const f = (time - waveAt) / 0.49
+    wave.visible = f < 1
+    if (wave.visible) {
+      wave.scale.setScalar(0.32 + f * 2.06)
+      wave.material.opacity = 1 - f
+    }
+    for (const name in readyAt) {
+      const remaining = Math.max(0, Math.ceil((readyAt[name] - time) * 10) / 10)
+      if (cooling[name] !== remaining) {
+        cooling[name] = remaining
+        onCooldown(name, remaining)
+      }
+    }
     const hoverItem = hover()
     if (!paused && (keyboard || trigger)) shoot()
     if (!paused) fight(dt)
@@ -563,28 +728,29 @@ export function wildlife({
     }
     for (const c of items) {
       if (!c.model.visible) continue
-      const { animal, at, model, shadow } = c
+      const { animal, home, at, model, shadow } = c
+      if (!paused && !discovered.has(animal.id) && distance(at, player) < 10) {
+        discovered.add(animal.id)
+        onFind(animal.id)
+      }
       const t = time + animal.x
-      const flying = animal.id === 'Cloud' || animal.id === 'Star'
+      const flying = model.air
       const reaction = Math.max(0, 1 - (time - c.hit) * 5)
       const angry = c.angry > time && c.hp > 0
       const cast = Math.max(0, 1 - (time - c.cast) * 4)
-      const bounce = c.hp
-        ? flying
-          ? 0.28 + Math.sin(t * 3) * 0.19
-          : Math.max(0, Math.sin(t * 4)) ** 2 * 0.28
-        : -0.054
+      const bounce = c.hp ? (flying ? 0.28 + Math.sin(t * 3) * 0.19 : 0.015 * Math.sin(t * 4)) : -0.054
       if (c.hp) {
-        const x = animal.x + Math.sin(t * 0.87) * 0.59,
-          z = animal.z + Math.cos(t * 1.17) * 0.44
+        const x = home.x + Math.sin(t * 0.87) * 0.59,
+          z = home.z + Math.cos(t * 1.17) * 0.44
         if (land.walkable(x, z)) {
           at.x = x
           at.z = z
         }
       }
+      model.step(t * 4, c.hp ? 0.56 : 0, time)
       at.y = 0.72 + bounce + 0.16 * reaction
       model.rotation.set(
-        -0.48 - reaction * 0.37 + cast * 0.43,
+        -0.19 - reaction * 0.37 + cast * 0.43,
         angry ? Math.atan2(player.x - at.x, player.z - at.z) : Math.sin(t * 1.43) * 0.45,
         Math.sin(t * 4) * 0.06 + reaction * 0.22,
         'YXZ',
@@ -616,8 +782,6 @@ export function wildlife({
     const hot = Math.max(0, 1 - (time - flash) / 0.156)
     hero.arm.rotation.set(-1.39 - hot * 0.13, 0, 0.088)
     if (!paused && !flight && hot) hero.root.rotation.y = Math.atan2(impact.x - player.x, impact.z - player.z)
-    radius.visible = !paused && !flight
-    radius.position.set(player.x, 0.065, player.z)
     beam.visible = dot.visible = core.visible = !paused && !flight && hot > 0
     if (!beam.visible) return
     dot.position.copy(impact)
@@ -635,7 +799,39 @@ export function wildlife({
   }
   return {
     frame,
-    autoFire: shoot,
+    use,
+    message,
+    placeViews(views: T.Vector3[]) {
+      let n = 1
+      if (buddy?.visible) views[n++].copy(buddy.position).applyMatrix4(camera.matrixWorldInverse)
+      for (const c of items) {
+        if (n === views.length) break
+        if (c.model.visible && distance(player, c.at) < 12)
+          views[n++].copy(c.at).applyMatrix4(camera.matrixWorldInverse)
+      }
+      while (n < views.length) views[n++].set(999, 999, 999)
+    },
+    checkpoint: (at: T.Vector3) => checkpoint.copy(at),
+    travel() {
+      reset()
+      target = undefined
+      lastHit = undefined
+      for (const bolt of bolts) scene.remove(bolt.mesh)
+      bolts.length = 0
+      for (const c of items) {
+        c.angry = -10
+        c.attack = Infinity
+      }
+      if (buddy) {
+        buddy.position.copy(player)
+        buddy.visible = true
+      }
+      flight = toss = undefined
+      ball.visible = false
+      replan = time
+      trail = []
+      lastPlayer.copy(player)
+    },
     deploy,
     capture,
     click(ev: PointerEvent) {
@@ -643,6 +839,12 @@ export function wildlife({
       if (flight) return true
       pointer(ev)
       const selected = hover()
+      if (armed) {
+        shoot(armed === 4)
+        armed = 0
+        canvas.dataset.aim = '0'
+        return true
+      }
       if (!selected && ev.button === 0) {
         if (ev.pointerType === 'touch') pointing = false
         return false

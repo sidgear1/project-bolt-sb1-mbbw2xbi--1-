@@ -746,14 +746,17 @@ export function city(a: Art) {
   for (let x = -44; x <= 44; x += 8) {
     if (Math.abs(Math.abs(x) - 19) < 3) continue
     for (const s of [-1, 1]) {
-      const z = s === 1 ? 61 : -39
+      if (s === 1) continue
+      const z = -39
+      a.land.block(x, z, 7.77, 6)
       const h = 6 + Math.floor(a.rand() * 9)
       a.box(a.pick(['#7193a5', '#c1cad1', '#d8cbb1']), x, h / 2, z, 7.77, h, 6)
       for (let i = 0; i < h - 1; i += 2) a.box('#527d9a', x, i + 1, z, 7.87, 1.1, 6.12)
     }
   }
   for (const s of [-1, 1])
-    for (let z = -30; z <= 26; z += 4) tree(a, s * 42.4, z, 4 + a.rand() * 1.8, z % 3 ? 'green' : 'pink')
+    for (let z = -30; z <= 26; z += 4)
+      if (Math.abs(z - 6) > 3) tree(a, s * 42.4, z, 4 + a.rand() * 1.8, z % 3 ? 'green' : 'pink')
   furniture(a)
   stopAndMarket(a)
   park(a)

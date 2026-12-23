@@ -494,11 +494,9 @@ export function village(a: Art) {
   for (const s of [-1, 1])
     for (let i = 0; i < 32; i++) {
       const x = -42 + i * 2.7
-      if (Math.abs(x - 6) > 4) tree(a, x, s * (29 + rand() * 4), 3.7 + rand() * 4, 'pine')
-      if (i < 26) tree(a, s * (38 + rand() * 3), -33 + i * 2.66, 4 + rand() * 3, 'pine')
-      if (i % 2 === 0) {
-        a.blob('#698c69', x, 0.5, s * 37, 6, 3 + rand() * 5, 5)
-        a.blob('#698c69', s * 45, 0.5, x, 5, 4 + rand() * 3, 6)
-      }
+      if (Math.abs(x - 6) > 4 && Math.abs(x + 15) > 4)
+        tree(a, x, s * (29 + rand() * 3), 3.7 + rand() * 3, 'pine')
+      if (i < 26 && Math.abs(-33 + i * 2.66 - 3) > 4)
+        tree(a, s * (38 + rand() * 3), -33 + i * 2.66, 4 + rand() * 2, 'pine')
     }
 }

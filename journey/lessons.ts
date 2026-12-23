@@ -19,12 +19,12 @@ export type Encounter = Point & {
 }
 
 export const places = {
-  grove: { title: 'Lotus Park', ko: '연꽃 공원', x: 24, z: 18 },
-  city: { title: 'Seoul', ko: '서울', x: 40, z: 29 },
-  harbour: { title: 'Moonlit Harbour', ko: '달빛 항구', x: 25, z: 17 },
-  ridge: { title: 'Pine Ridge', ko: '솔숲 고개', x: 24, z: 17 },
-  village: { title: 'Bomnae Village', ko: '봄내마을', x: 36, z: 27 },
-  egypt: { title: 'Ancient Egypt', ko: '고대 이집트', x: 27, z: 21 },
+  grove: { title: 'Lotus Park', ko: '연꽃 공원', x: 56, z: 44 },
+  city: { title: 'Seoul', ko: '서울', x: 56, z: 44 },
+  harbour: { title: 'Moonlit Harbour', ko: '달빛 항구', x: 56, z: 44 },
+  ridge: { title: 'Pine Ridge', ko: '솔숲 고개', x: 56, z: 44 },
+  village: { title: 'Bomnae Village', ko: '봄내마을', x: 56, z: 44 },
+  egypt: { title: 'Ancient Egypt', ko: '고대 이집트', x: 56, z: 44 },
 }
 
 const apple: Line = ['사과 하나 주세요.', 'Sagwa hana juseyo.', 'One apple, please.']
