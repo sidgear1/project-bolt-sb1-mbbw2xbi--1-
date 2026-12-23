@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { encounters, type Point, type Area, type Encounter } from './lessons'
+import { encounters, places, type Point, type Area, type Encounter } from './lessons'
 import { Terrain, distance, river } from './terrain'
 import { Art } from './art'
 import { koi, satchel, timeGate } from './details'
@@ -7,6 +7,7 @@ import { person } from './people'
 import { village } from './village'
 import { park, groveStart } from './park'
 import { wildlife } from './wildlife'
+import { exits, harbour, ridge, signposts, wild, type Exit } from './routes'
 import { egypt } from './egypt'
 import { city } from './city'
 import { cityStart, cityDistrict } from './cityPlan'
@@ -14,6 +15,10 @@ import type { exploreAudio } from './streetAudio'
 
 type Events = {
   caught: string[]
+  partner?: string
+  onPartner: (id?: string) => void
+  onHealth: (hp: number) => void
+  onExit: (gate: Exit) => void
   onCatch: (id: string) => void
   onTalk: (who: Encounter) => void
   onNear: (who?: Encounter) => void
@@ -30,6 +35,10 @@ function district(area: Area, { x, z }: Point) {
     if (x > 5 && z < -1) return 'Lotus pavilion'
     return x < -1 && z < 2 ? 'Duck pond' : 'Spring meadow'
   }
+  if (area === 'harbour')
+    return z > 8 ? 'Ferry pier' : x > 14 ? 'Beacon Point' : x < -3 ? 'Fish market' : 'Harbour walk'
+  if (area === 'ridge')
+    return z < -8 ? 'Summit lookout' : x < -5 ? 'Lantern camp' : z > 7 ? 'Coastal trail' : 'Pine forest'
   if (area === 'city') return cityDistrict(x, z)
   if (area === 'egypt')
     return x > 10 ? 'Palm oasis' : z < -4 ? 'Pyramid court' : x < -9 ? 'Scribes’ quarter' : 'Processional way'
@@ -109,6 +118,9 @@ function atmosphere(scene: T.Scene, area: Area, rand: () => number) {
   )
   dust.frustumCulled = water.frustumCulled = false
   scene.add(dust, water)
+  water.visible = area !== 'ridge'
+  if (area === 'ridge') dust.material.color.set('#fff2a1')
+  if (area === 'harbour') dust.visible = false
   const seeds = Array.from({ length: Math.max(water.count, dust.count) }, () => [
     rand(),
     rand(),
@@ -117,7 +129,7 @@ function atmosphere(scene: T.Scene, area: Area, rand: () => number) {
   ])
   const m = new T.Object3D()
   return (time: number) => {
-    for (let i = 0; i < dust.count; i++) {
+    for (let i = 0; dust.visible && i < dust.count; i++) {
       const [x, z, f, p] = seeds[i]
       const t = time + p * 9,
         r = (desert ? 0.034 : 0.067) * (1 + f)
@@ -131,7 +143,8 @@ function atmosphere(scene: T.Scene, area: Area, rand: () => number) {
       m.updateMatrix()
       dust.setMatrixAt(i, m.matrix)
     }
-    dust.instanceMatrix.needsUpdate = true
+    if (dust.visible) dust.instanceMatrix.needsUpdate = true
+    if (!water.visible) return
     for (let i = 0; i < water.count; i++) {
       const [x, z, f, p] = seeds[i],
         t = time + f * 10
@@ -143,7 +156,8 @@ function atmosphere(scene: T.Scene, area: Area, rand: () => number) {
           0.024,
           -4.4 + Math.sin(theta) * Math.sqrt(x) * 3.76,
         )
-      } else if (area === 'city') m.position.set(x * 96 - 48, 0.023, 30.05 + (pz + 30) * 0.22)
+      } else if (area === 'harbour') m.position.set(x * 74 - 37, 0.024, 10 + (pz + 30) * 0.25)
+      else if (area === 'city') m.position.set(x * 96 - 48, 0.023, 30.05 + (pz + 30) * 0.22)
       else if (desert)
         m.position.set(18 + Math.sin(p * 6.28) * x * 4.8, 0.022, 6 + Math.cos(p * 6.28) * x * 7)
       else m.position.set(river(pz) + (x - 0.5) * 4, 0.024, pz)
@@ -185,6 +199,13 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
   const art = new Art(scene, land)
   const drive = area === 'city' ? city(art) : null
   if (area === 'grove') park(art)
+  if (area === 'harbour') {
+    harbour(art)
+    sun.color.set('#ffdab0')
+    sun.position.set(-48, 35, 13)
+  }
+  if (area === 'ridge') ridge(art)
+  signposts(art)
   if (area === 'village') village(art)
   if (area === 'egypt') egypt(art)
   art.finish()
@@ -211,11 +232,11 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
   })
   const animate = atmosphere(scene, area, art.rand)
   const hero =
-    area === 'city' || area === 'grove'
+    area === 'city' || wild(area)
       ? person(scene, '#ff632f', 'headphones', true)
       : person(scene, '#ffb431', 'bun', true)
   const setItems = area === 'village' ? satchel(hero.root) : () => {}
-  const portal = area === 'city' || area === 'grove' ? null : timeGate(scene, area)
+  const portal = area === 'city' || wild(area) ? null : timeGate(scene, area)
   const swim = area === 'village' ? koi(scene) : null
   let riding = false,
     coffeeUntil = 0
@@ -241,13 +262,15 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
     recoveryDelay = 0
   if (!land.walkable(start.x, start.z))
     start =
-      area === 'grove'
-        ? groveStart
-        : area === 'city'
-          ? cityStart
-          : area === 'village'
-            ? { x: -5, z: 4 }
-            : { x: 0, z: 8 }
+      area === 'harbour' || area === 'ridge'
+        ? { x: 0, z: 0 }
+        : area === 'grove'
+          ? groveStart
+          : area === 'city'
+            ? cityStart
+            : area === 'village'
+              ? { x: -5, z: 4 }
+              : { x: 0, z: 8 }
   player.set(start.x, land.elevation(start.x, start.z), start.z)
   const locals = encounters
     .filter((e) => e.area === area)
@@ -353,21 +376,31 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
     marker.position.set(last.x, land.elevation(last.x, last.z) + 0.066, last.z)
     marker.visible = true
   }
-  const hunt =
-    area === 'grove'
-      ? wildlife({
-          host,
-          canvas,
-          scene,
-          camera,
-          hero,
-          land,
-          stop,
-          caught: events.caught,
-          onCatch: events.onCatch,
-          audio: events.audio,
-        })
-      : null
+  const hunt = wild(area)
+    ? wildlife({
+        host,
+        canvas,
+        scene,
+        camera,
+        hero,
+        land,
+        stop,
+        caught: events.caught,
+        partner: events.partner,
+        onPartner: events.onPartner,
+        onHealth: events.onHealth,
+        onCatch: events.onCatch,
+        audio: events.audio,
+      })
+    : null
+  const gates = exits[area].map((gate) => {
+    const button = document.createElement('button')
+    button.className = 'bv-exit'
+    button.textContent = '↗  ' + places[gate.to].title
+    button.onclick = () => go(gate)
+    host.append(button)
+    return { gate, button, anchor: new T.Vector3(gate.x, 2.14, gate.z) }
+  })
   const click = (ev: PointerEvent) => {
     if (paused || hunt?.click(ev) || ev.button !== 0) return
     const rect = canvas.getBoundingClientRect()
@@ -453,6 +486,16 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
     }
     player.y = land.elevation(player.x, player.z)
     const moved = player.x !== x || player.z !== z
+    if (moved && !paused) {
+      const door = exits[area].find((gate) => distance(player, gate) < 0.96)
+      if (door) {
+        paused = true
+        held.clear()
+        stop()
+        events.onExit(door)
+        return false
+      }
+    }
     if (moved && !paused) angle = Math.atan2(player.x - x, player.z - z)
     let closest: Encounter | undefined,
       min = 2.14
@@ -546,6 +589,13 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
     heroView.y += 1.1
     heroView.applyMatrix4(camera.matrixWorldInverse)
     const pin = new T.Vector3()
+    for (const { button, anchor } of gates) {
+      pin.copy(anchor).project(camera)
+      const top = ((1 - pin.y) * h) / 2
+      button.hidden = paused || Math.abs(pin.x) > 1 - 100 / w || top < 103 || top > h - 55
+      button.style.left = Math.max(65, Math.min(w - 65, ((pin.x + 1) * w) / 2)) + 'px'
+      button.style.top = top + 'px'
+    }
     for (const local of locals) {
       walkLocal(local, dt)
       const { label, anchor } = local
@@ -664,6 +714,7 @@ export function startWorld(host: HTMLElement, area: Area, start: Point, events: 
     scale,
     dispose() {
       cancelAnimationFrame(frame)
+      gates.forEach((g) => g.button.remove())
       hunt?.dispose()
       observer.disconnect()
       window.removeEventListener('keydown', down)

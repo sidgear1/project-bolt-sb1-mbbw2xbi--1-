@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -30,12 +30,13 @@ import { encounters, places, type Area, type Encounter, type Line, type Point } 
 import { river, bridges } from './terrain'
 import { avenues, cityBlocks, cityStart, roadWidth, streets } from './cityPlan'
 import { groveStart, trails } from './park'
-import { species } from './creatures'
+import { species, type Species } from './creatures'
+import { exits, trailsByArea, wild, type Exit } from './routes'
 import { range } from './wildlife'
 import './village.css'
 
-type Save = { done: string[]; area: Area; start: Point; caught: string[] }
-type Panel = 'map' | 'book' | Encounter | null
+type Save = { done: string[]; area: Area; start: Point; caught: string[]; partner?: string }
+type Panel = 'team' | 'map' | 'book' | Encounter | null
 const initial: Save = { done: [], area: 'grove', start: groveStart, caught: [] }
 function load(key: string, progressStorage: ExploreServices['storage']): Save {
   try {
@@ -43,7 +44,7 @@ function load(key: string, progressStorage: ExploreServices['storage']): Save {
     if (!data || !Array.isArray(data.done)) return initial
     // Older slots have no collection. Introduce the park once and keep learned phrases.
     const visited = Array.isArray(data.caught)
-    const area: Area = visited && data.area === 'city' ? 'city' : 'grove'
+    const area: Area = visited && Object.hasOwn(places, data.area) ? data.area : 'grove'
     const start =
       visited &&
       data.area === area &&
@@ -57,6 +58,10 @@ function load(key: string, progressStorage: ExploreServices['storage']): Save {
     return {
       start,
       area,
+      partner:
+        visited && data.caught.includes(data.partner) && species.some((s) => s.id === data.partner)
+          ? data.partner
+          : undefined,
       caught: visited ? species.filter((s) => data.caught.includes(s.id)).map((s) => s.id) : [],
       done: encounters.filter((e) => data.done.includes(e.id)).map((e) => e.id),
     }
@@ -74,12 +79,14 @@ function Atlas({
   done,
   caught,
   go,
+  walk,
 }: {
   area: Area
   here: Point
   done: string[]
   caught: string[]
   go: (e: Encounter) => void
+  walk: (e: Exit) => void
 }) {
   const b = places[area],
     list = encounters.filter((e) => e.area === area)
@@ -95,19 +102,33 @@ function Atlas({
               ))}
               <ellipse cx="-5.8" cy="-4.4" rx="5.7" ry="4.3" fill="#33adc4" />
               <rect x="6" y="-8" width="6" height="4" rx=".7" fill="#45606c" />
-              {species
-                .filter((s) => !caught.includes(s.id))
-                .map((s) => (
-                  <circle
-                    key={s.id}
-                    cx={s.x}
-                    cy={s.z}
-                    r=".86"
-                    fill={s.coat}
-                    stroke="#fff9e9"
-                    strokeWidth=".35"
-                  />
-                ))}
+            </>
+          ) : area === 'harbour' || area === 'ridge' ? (
+            <>
+              {area === 'harbour' ? (
+                <>
+                  <rect x="-25" y="-17" width="50" height="34" fill="#dfb587" />
+                  <rect x="-25" y="9.5" width="50" height="8" fill="#3195aa" />
+                  {[-14, 1, 14].map((x) => (
+                    <rect key={x} x={x - 2} y="9.4" width="4" height="8" fill="#ae7351" />
+                  ))}
+                  {[-16, -10, -4].map((x) => (
+                    <rect key={x} x={x - 2} y="-8" width="4" height="3" rx=".4" fill="#c45345" />
+                  ))}
+                  <circle cx="20" cy="3" r="1.8" fill="#f3f1e5" stroke="#c63f40" />
+                </>
+              ) : (
+                <>
+                  <rect x="-24" y="-17" width="48" height="34" fill="#60956e" />
+                  {[-15, -9].map((x) => (
+                    <path key={x} d={'M' + x + ' -3 l2 4 h-4z'} fill="#ffb535" />
+                  ))}
+                  <circle cx="-10" cy="6" r="1.25" fill="#f88046" />
+                </>
+              )}
+              {trailsByArea[area].map((d) => (
+                <path key={d} d={d} stroke="#ffe0a2" strokeWidth="2" fill="none" />
+              ))}
             </>
           ) : area === 'city' ? (
             <>
@@ -196,8 +217,25 @@ function Atlas({
               <path fill="#b68641" d="M-10 -10l9 -12 10 12zM-25 -7l6 -10 6 10zM10 -9l7 -10 7 10z" />
             </>
           )}
+          {species
+            .filter((s) => s.area === area && !caught.includes(s.id))
+            .map((s) => (
+              <circle key={s.id} cx={s.x} cy={s.z} r=".86" fill={s.coat} stroke="#fff9e9" strokeWidth=".35" />
+            ))}
           <circle cx={here.x} cy={here.z} r="1.25" fill="#e05b36" stroke="white" strokeWidth=".6" />
         </svg>
+        {exits[area].map((gate) => (
+          <button
+            key={gate.to}
+            className="bv-gate-pin"
+            title={places[gate.to].title}
+            aria-label={'Route to ' + places[gate.to].title}
+            onClick={() => walk(gate)}
+            style={{ left: 50 + (gate.x * 50) / b.x + '%', top: 50 + (gate.z * 50) / b.z + '%' }}
+          >
+            ↗
+          </button>
+        ))}
         {list.map((e, i) => (
           <button
             key={e.id}
@@ -225,6 +263,81 @@ function Atlas({
   )
 }
 
+function CreaturePractice({
+  team,
+  roman,
+  listen,
+  children,
+}: {
+  team: Species[]
+  roman: boolean
+  listen: (line: Line) => ReactNode
+  children: ReactNode
+}) {
+  const [round, setRound] = useState<{ word: Species; options: Species[] }>()
+  const [choice, setChoice] = useState<Species>()
+  function next() {
+    const pool = team.filter((s) => team.length === 1 || s !== round?.word)
+    const word = pool[Math.floor(Math.random() * pool.length)]
+    const other = species.filter((s) => s !== word)
+    const take = () => other.splice(Math.floor(Math.random() * other.length), 1)[0]
+    const options = [take(), take()]
+    options.splice(Math.floor(Math.random() * 3), 0, word)
+    setRound({ word, options })
+    setChoice(undefined)
+  }
+  if (!round)
+    return (
+      <>
+        {team.length > 0 && (
+          <button className="bv-errand" onClick={next}>
+            <BookOpen size={16} /> Practise creature words
+          </button>
+        )}
+        {children}
+      </>
+    )
+  const { word, options } = round
+  const won = choice === word
+  return (
+    <section className="bv-word">
+      <p>Which English word matches this Korean name?</p>
+      <div>
+        <strong lang="ko">{word.ko}</strong> {listen([word.ko, word.reading, word.id])}
+      </div>
+      {roman && <small>{word.reading}</small>}
+      <div>
+        {options.map((s) => (
+          <button
+            key={s.id}
+            disabled={won}
+            aria-pressed={choice === s}
+            className="bv-deploy"
+            onClick={() => setChoice(s)}
+          >
+            {s.id}
+          </button>
+        ))}
+      </div>
+      <p role="status">
+        {won
+          ? 'Correct! ' + word.ko + ' means ' + word.id.toLowerCase() + '.'
+          : choice
+            ? 'Try again. ' + choice.id + ' is ' + choice.ko + '.'
+            : ' '}
+      </p>
+      {won && team.length > 1 && (
+        <button className="bv-next" onClick={next}>
+          Next word <ArrowRight size={16} />
+        </button>
+      )}
+      <button className="bv-errand" onClick={() => setRound(undefined)}>
+        <ArrowLeft size={16} /> Back to companions
+      </button>
+    </section>
+  )
+}
+
 export default function VillageExplore({
   slot,
   onMenu,
@@ -244,7 +357,12 @@ export default function VillageExplore({
     subscribeAudio: subscribeMasterAudio,
   } = services
   const key = 'taletalk-slot-' + slot + '-explore-v1'
-  const [{ area, done, start, caught }, setSave] = useState(() => load(key, progressStorage))
+  const [{ area, done, start, caught, partner }, setSave] = useState(() => load(key, progressStorage))
+  const [hp, setHp] = useState(100)
+  const localSpecies = species.filter((s) => s.area === area)
+  const team = species.filter((s) => caught.includes(s.id))
+  const active = team.find((s) => s.id === partner)
+  const hunting = wild(area)
   const errands = encounters.filter((e) => e.needs && done.includes(e.needs) && !done.includes(e.id))
   const [panel, setPanel] = useState<Panel>(null)
   const [guess, setGuess] = useState<Line>()
@@ -275,6 +393,8 @@ export default function VillageExplore({
     return () => window.removeEventListener('taletalk-romanisation-change', sync)
   }, [])
   const { speak, cancel, enabled, toggle } = speech
+  const voice = useRef(speech)
+  voice.current = speech
   const place = places[area]
   const who = panel && typeof panel !== 'string' ? panel : null
   const won = who && guess === who.answer
@@ -294,6 +414,16 @@ export default function VillageExplore({
     close()
     game.current?.visit(e)
   }
+  const walkExit = (gate: Exit) => {
+    close()
+    game.current?.walkTo(gate)
+  }
+  const choose = (id?: string) => {
+    close()
+    game.current?.hunt?.deploy(id)
+    const s = team.find((item) => item.id === id)
+    if (s) say([s.ko, s.reading, s.id])
+  }
   const cityReturn = useRef(area === 'city' ? start : cityStart)
   useEffect(() => {
     const audio = exploreAudio(services)
@@ -309,17 +439,13 @@ export default function VillageExplore({
   useEffect(() => {
     ambience.current?.dialogue(!!who)
   }, [who])
-  const saveRef = useRef({ area, done, start, caught })
+  const saveRef = useRef<Save>({ area, done, start, caught, partner })
   useEffect(() => {
     game.current?.setItems(done)
-    saveRef.current = {
-      area: area === 'grove' ? 'grove' : 'city',
-      done,
-      caught,
-      start: area === 'city' || area === 'grove' ? start : cityReturn.current,
-    }
-    progressStorage.setItem(key, JSON.stringify(saveRef.current))
-  }, [key, area, done, start, caught, progressStorage])
+    saveRef.current = { area, done, caught, start, partner }
+    const at = game.current?.position() ?? start
+    progressStorage.setItem(key, JSON.stringify({ ...saveRef.current, start: at }))
+  }, [key, area, done, start, caught, partner, progressStorage])
 
   useEffect(() => {
     const persist = () => {
@@ -335,8 +461,23 @@ export default function VillageExplore({
         game.current = startWorld(host.current, area, start, {
           labels: labels.current,
           caught: saveRef.current.caught,
+          partner: saveRef.current.partner,
+          onPartner(id) {
+            setSave((prev) => (prev.partner === id ? prev : { ...prev, partner: id }))
+          },
+          onHealth: setHp,
+          onExit(gate) {
+            setRiding(false)
+            setNear(undefined)
+            setDest(undefined)
+            setZone('')
+            setHp(100)
+            setSave((prev) => ({ ...prev, area: gate.to, start: { ...gate.arrival } }))
+          },
           onCatch(id) {
-            setSave((prev) => ({ ...prev, caught: [...prev.caught, id] }))
+            setSave((prev) => (prev.caught.includes(id) ? prev : { ...prev, caught: [...prev.caught, id] }))
+            const animal = species.find((s) => s.id === id)
+            if (animal && !services.isMuted() && voice.current.enabled) voice.current.speak(animal.ko)
           },
           audio: ambience.current,
           onNear: setNear,
@@ -401,6 +542,13 @@ export default function VillageExplore({
           cancel()
           setPanel(null)
         } else onMenu?.()
+      } else if (hunting && !who && event.code === 'KeyQ') {
+        event.preventDefault()
+        cancel()
+        setPanel(panel === 'team' ? null : 'team')
+      } else if (who && !required && !won && event.key === 'ArrowRight') {
+        event.preventDefault()
+        answer(who, who.answer)
       } else if (!panel && canRide && event.code === 'KeyR') {
         event.preventDefault()
         setRiding((r) => !r)
@@ -412,7 +560,7 @@ export default function VillageExplore({
     }
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
-  }, [panel, who, canRide, cancel, onMenu])
+  }, [panel, who, canRide, cancel, onMenu, hunting, required, won, muted, enabled])
 
   function chime(bell: boolean) {
     if (muted || !window.AudioContext) return
@@ -455,7 +603,9 @@ export default function VillageExplore({
     setNear(undefined)
     setDest(undefined)
     setZone('')
+    setHp(100)
     setSave({
+      partner,
       area: destination,
       done,
       caught,
@@ -585,13 +735,37 @@ export default function VillageExplore({
           </button>
         </nav>
       </header>
+      {hunting && !panel && (
+        <div className="bv-vitals" aria-label="Battle status">
+          <div>
+            <span>♥</span> <b>{hp}</b>
+            <small>/ 100</small>
+          </div>
+          <div
+            className="bv-life"
+            role="meter"
+            aria-label="Health"
+            aria-valuenow={hp}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
+            <div style={{ width: hp + '%' }} />
+          </div>
+          {active && (
+            <button onClick={() => setPanel('team')} title="Change companion">
+              <i style={{ background: active.coat }} />
+              {active.ko} · {active.id}
+            </button>
+          )}
+        </div>
+      )}
       {!panel && (
-        <footer className={'bv-foot' + (area === 'grove' ? ' bv-park' : '')}>
-          {area === 'grove' && (
+        <footer className={'bv-foot' + (hunting ? ' bv-park' : '')}>
+          {hunting && (
             <div className="bv-tools">
               <button
                 aria-label="Shoot"
-                title="Shoot the nearest creature or click one to aim"
+                title="Aim at a creature, then fire. Without a pointer, shoot straight ahead."
                 aria-keyshortcuts="Space"
                 onClick={() => game.current?.hunt?.autoFire()}
               >
@@ -605,9 +779,13 @@ export default function VillageExplore({
               >
                 <CircleDot size={19} /> Throw ball <kbd>F</kbd>
               </button>
-              <button aria-label="Creature collection" onClick={() => setPanel('map')}>
+              <button
+                aria-label="Creature collection"
+                title="Deploy a companion (Q)"
+                onClick={() => setPanel('team')}
+              >
                 <PawPrint size={17} />
-                {caught.length}/{species.length}
+                Team {caught.length}/{species.length} <kbd>Q</kbd>
               </button>
             </div>
           )}
@@ -625,18 +803,18 @@ export default function VillageExplore({
                 <kbd>E</kbd>
                 {near.look === 'object' ? 'Use' : 'Talk to'} {name(near)} <ChevronRight size={18} />
               </button>
-            ) : area === 'grove' ? (
+            ) : hunting ? (
               <>
-                {caught.length === species.length ? (
-                  'All six caught! Take the bus to Seoul.'
+                {localSpecies.every((s) => caught.includes(s.id)) ? (
+                  'Area cleared! Open the map to find another trail.'
                 ) : (
                   <>
                     <span className="bv-desktop">
-                      WASD to move <i /> Right-click to fire <i />
+                      WASD to move <i /> Aim and right-click <i />
                     </span>{' '}
                     {window.matchMedia('(pointer:coarse)').matches
                       ? 'Tap a creature to shoot'
-                      : 'Click a creature to shoot'}{' '}
+                      : 'Q for companions'}{' '}
                     · {range} m
                   </>
                 )}
@@ -707,7 +885,9 @@ export default function VillageExplore({
           <section
             role="dialog"
             aria-modal="true"
-            aria-label={who?.role ?? (panel === 'map' ? 'Map' : 'Phrasebook')}
+            aria-label={
+              who?.role ?? (panel === 'map' ? 'Map' : panel === 'team' ? 'Companions' : 'Phrasebook')
+            }
             className="bv-card"
           >
             <div className="bv-heading">
@@ -718,6 +898,10 @@ export default function VillageExplore({
                       {who.name}
                     </span>
                     {who.role}
+                  </>
+                ) : panel === 'team' ? (
+                  <>
+                    <PawPrint size={21} /> Companions · {caught.length}/{species.length}
                   </>
                 ) : panel === 'map' ? (
                   <>
@@ -736,6 +920,40 @@ export default function VillageExplore({
               </button>
             </div>
             {who && scriptToggle}
+            {panel === 'team' && (
+              <>
+                {scriptToggle}
+                <CreaturePractice team={team} roman={roman} listen={listen}>
+                  <p>
+                    {team.length
+                      ? 'Deploy one companion. Hit a wild creature and your partner will keep attacking it alongside you.'
+                      : 'Weaken a wild creature with your laser and press F to catch it. Then choose a companion here.'}
+                  </p>
+                  <div className="bv-team">
+                    {team.map((s) => (
+                      <div key={s.id}>
+                        <i style={{ background: s.coat }} />
+                        <span>
+                          <b lang="ko">{s.ko}</b> {s.id}
+                          {roman && <small>{s.reading}</small>}
+                        </span>
+                        {listen([s.ko, s.reading, s.id])}
+                        <button
+                          className="bv-deploy"
+                          aria-pressed={partner === s.id}
+                          onClick={() => choose(partner === s.id ? undefined : s.id)}
+                        >
+                          {partner === s.id ? 'Recall' : 'Deploy'} {s.id}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <button className="bv-next" onClick={() => setPanel('map')}>
+                    Find wild creatures <MapIcon size={16} />
+                  </button>
+                </CreaturePractice>
+              </>
+            )}
             {panel === 'map' && (
               <>
                 <p>Choose a stop to {riding ? 'cycle' : 'walk'} there. The orange dot marks your position.</p>
@@ -746,16 +964,29 @@ export default function VillageExplore({
                       <ChevronRight size={14} />
                     </button>
                   ))}
+                {exits[area].length > 0 && (
+                  <div className="bv-routes">
+                    {exits[area].map((gate) => (
+                      <button key={gate.to} onClick={() => walkExit(gate)}>
+                        <Footprints size={17} />
+                        <span>
+                          Walk to {places[gate.to].title}
+                          <small>{places[gate.to].ko}</small>
+                        </span>
+                        <ChevronRight size={16} />
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {area === 'city' && (
                   <button className="bv-errand" onClick={() => travel('grove')}>
-                    <MapPin size={16} /> Visit Lotus Park <ChevronRight size={16} />
+                    <Bus size={16} /> Bus to Lotus Park <ChevronRight size={16} />
                   </button>
                 )}
                 {area !== 'city' && (
                   <button className="bv-errand" onClick={() => travel('city')}>
-                    {area === 'grove' ? <MapPin size={16} /> : <Hourglass size={16} />}
-                    {area === 'grove' ? 'Go to Seoul' : 'Return to present-day Seoul'}
-                    <ChevronRight size={16} />
+                    {hunting ? <Bus size={16} /> : <Hourglass size={16} />}
+                    {hunting ? 'Bus to Seoul' : 'Return to present-day Seoul'} <ChevronRight size={16} />
                   </button>
                 )}
                 <Atlas
@@ -763,23 +994,25 @@ export default function VillageExplore({
                   caught={caught}
                   done={done}
                   go={go}
+                  walk={walkExit}
                   here={game.current?.position() ?? start}
                 />
-                {area === 'grove' && (
+                {hunting && (
                   <section className="bv-collection">
                     <div>
                       <strong>
-                        Park creatures · {caught.length}/{species.length}
+                        {place.title} · {localSpecies.filter((s) => caught.includes(s.id)).length}/
+                        {localSpecies.length} creatures
                       </strong>
                       {scriptToggle}
                     </div>
                     <p>
-                      {caught.length === species.length
-                        ? 'All six caught. Choose a creature to hear its Korean name.'
+                      {localSpecies.every((s) => caught.includes(s.id))
+                        ? 'Area complete. Choose a creature to hear its Korean name.'
                         : 'Pick a creature to walk to its coloured dot. Shoot until it says Ready, then throw a ball.'}
                     </p>
                     <div className="bv-species">
-                      {species.map((s) => {
+                      {localSpecies.map((s) => {
                         const found = caught.includes(s.id)
                         return (
                           <button
@@ -805,6 +1038,9 @@ export default function VillageExplore({
                         )
                       })}
                     </div>
+                    <button className="bv-next" onClick={() => setPanel('team')}>
+                      Choose companion <PawPrint size={17} />
+                    </button>
                   </section>
                 )}
               </>

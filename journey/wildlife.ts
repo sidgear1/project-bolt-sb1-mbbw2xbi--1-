@@ -15,6 +15,9 @@ type Options = {
   land: Terrain
   stop: () => void
   caught: string[]
+  partner?: string
+  onHealth: (value: number) => void
+  onPartner: (id?: string) => void
   onCatch: (id: string) => void
   audio?: ReturnType<typeof exploreAudio>
 }
@@ -40,23 +43,52 @@ function spawn(scene: T.Scene, host: HTMLElement, animal: Species) {
   label.append(name, meter)
   label.hidden = true
   host.append(label)
-  return { animal, model, shadow, label, name, bar, at: model.position, hp: animal.hits as number, hit: -10 }
+  return {
+    animal,
+    model,
+    shadow,
+    label,
+    name,
+    bar,
+    at: model.position,
+    hp: animal.hits * 10,
+    hit: -10,
+    attack: Infinity,
+    angry: -10,
+    cast: -10,
+  }
 }
 type Critter = ReturnType<typeof spawn>
 const up = new T.Vector3(0, 1, 0)
 
-export function wildlife({ scene, host, canvas, camera, hero, land, stop, caught, onCatch, audio }: Options) {
-  const items = species.filter((s) => !caught.includes(s.id)).map((s) => spawn(scene, host, s))
+export function wildlife({
+  scene,
+  host,
+  canvas,
+  camera,
+  hero,
+  land,
+  stop,
+  caught,
+  partner,
+  onHealth,
+  onPartner,
+  onCatch,
+  audio,
+}: Options) {
+  const collection = new Set(caught)
+  const items = species
+    .filter((s) => s.area === land.area && !collection.has(s.id))
+    .map((s) => spawn(scene, host, s))
   const player = hero.root.position
   const ray = new T.Raycaster()
   const plane = new T.Plane(up, -0.75)
   const aim = new T.Vector3(),
-    muzzle = new T.Vector3(),
     end = new T.Vector3(),
     direction = new T.Vector3()
   const cursor = new T.Vector2()
   const sphere = new T.SphereGeometry(1, 16, 12)
-  const glow = new T.MeshBasicMaterial({ color: '#82ffff' })
+  const glow = new T.MeshBasicMaterial({ color: '#ff3434' })
   const casing = new T.MeshLambertMaterial({ color: '#194562' })
   const white = new T.MeshLambertMaterial({ color: '#ecfff7' })
   const gold = new T.MeshLambertMaterial({ color: '#ffc443' })
@@ -79,17 +111,23 @@ export function wildlife({ scene, host, canvas, camera, hero, land, stop, caught
   tip.scale.setScalar(0.084)
   tool.add(tip)
   const light = new T.MeshBasicMaterial({
-    color: '#31fff0',
+    color: '#ff1729',
     transparent: true,
     opacity: 0.4,
     depthWrite: false,
   })
   const beam = new T.Mesh(new T.CylinderGeometry(1, 1, 1, 8), light)
-  const core = new T.Mesh(beam.geometry, new T.MeshBasicMaterial({ color: '#fffde5' }))
+  const core = new T.Mesh(beam.geometry, new T.MeshBasicMaterial({ color: '#ff6965' }))
   const dot = new T.Mesh(sphere, glow)
   const radius = new T.Mesh(
-    new T.RingGeometry(range - 0.045, range, 120),
-    new T.MeshBasicMaterial({ color: '#d3ffff', transparent: true, opacity: 0.6, depthWrite: false }),
+    new T.RingGeometry(range - 0.055, range, 120),
+    new T.MeshBasicMaterial({
+      color: '#ff6868',
+      transparent: true,
+      opacity: 0.83,
+      depthWrite: false,
+      side: T.DoubleSide,
+    }),
   )
   radius.rotation.x = -Math.PI / 2
   scene.add(beam, core, dot, radius)
@@ -105,7 +143,7 @@ export function wildlife({ scene, host, canvas, camera, hero, land, stop, caught
     part.scale.set(size, 0.217, size)
     ball.add(part)
   }
-  const jewel = new T.Mesh(sphere, glow)
+  const jewel = new T.Mesh(sphere, new T.MeshBasicMaterial({ color: '#84ffff' }))
   jewel.position.set(0, 0.01, 0.269)
   jewel.scale.setScalar(0.103)
   ball.add(jewel)
@@ -136,140 +174,294 @@ export function wildlife({ scene, host, canvas, camera, hero, land, stop, caught
     notice.textContent = text
     until = time + seconds
   }
+  // A beam is sampled just once per shot. Holding the trigger samples the new cursor each time.
   const throwFrom = new T.Vector3(),
-    impact = new T.Vector3()
+    impact = new T.Vector3(),
+    origin = new T.Vector3()
   let flight: { item: Critter; start: number } | undefined
-  let clicked: Critter | undefined, locked: Critter | undefined
   let pointing = false,
     trigger = false,
     keyboard = false,
     paused = false
-  let nextShot = 0
+  let nextShot = 0,
+    health = 100,
+    lastDamage = -10,
+    lastFight = -10,
+    nextHeal = 0
+  let lastHit: Critter | undefined, target: Critter | undefined
+  const checkpoint = player.clone()
   const reachable = (at: Point) => distance(player, at) <= range && land.unobstructed(player, at)
-  const nearest = (ready: boolean) => {
-    let best: Critter | undefined
-    for (const c of items) {
-      if (!c.model.visible || (c.hp === 0) !== ready || !reachable(c.at)) continue
-      if (!best || distance(player, c.at) < distance(player, best.at)) best = c
-    }
-    return best
+  const floats: { el: HTMLDivElement; point: T.Vector3; start: number }[] = []
+  const bolts: {
+    mesh: T.Mesh
+    start: number
+    duration: number
+    from: T.Vector3
+    to: T.Vector3
+    victim?: Critter
+    power: number
+  }[] = []
+  const ember = new T.MeshBasicMaterial({ color: '#ff672a' })
+  const aqua = new T.MeshBasicMaterial({ color: '#42fdd0' })
+  const companionRing = new T.Mesh(new T.RingGeometry(0.69, 0.77, 48), aqua)
+  companionRing.rotation.x = -Math.PI / 2
+  companionRing.visible = false
+  scene.add(companionRing)
+  const partnerModels = new Map<string, ReturnType<typeof creature>>()
+  let buddy: ReturnType<typeof creature> | undefined,
+    nextHelp = 0,
+    allyCast = -10,
+    replan = 0
+  let trail: Point[] = []
+
+  function damageNumber(at: T.Vector3, value: number, kind: 'laser' | 'ally' | 'enemy') {
+    const el = document.createElement('div')
+    el.className = 'bv-damage ' + kind
+    el.textContent = '−' + value
+    const point = at.clone()
+    // Keep hits above the name plate at every camera zoom.
+    point.y += kind === 'enemy' ? 2.45 : 1.38
+    host.append(el)
+    floats.push({ el, point, start: time })
   }
+  function deploy(id?: string) {
+    const animal = species.find((a) => a.id === id)
+    if (id && (!animal || !collection.has(id))) return
+    if (buddy) buddy.visible = false
+    buddy = undefined
+    trail = []
+    companionRing.visible = false
+    if (animal) {
+      buddy = partnerModels.get(animal.id)
+      if (!buddy) {
+        buddy = creature(animal)
+        partnerModels.set(animal.id, buddy)
+        scene.add(buddy)
+      }
+      buddy.visible = true
+      buddy.position.copy(player)
+      buddy.position.y = 0.79
+      nextHelp = time + 0.18
+      replan = time
+      message(animal.ko + ' · ' + animal.id + ' joined you')
+    }
+    onPartner(animal?.id)
+  }
+  if (partner) deploy(partner)
+  function strike(c: Critter, power: number, kind: 'laser' | 'ally') {
+    if (!c.hp || !c.model.visible) return
+    const value = Math.min(power, c.hp)
+    c.hp -= value
+    damageNumber(c.at, value, kind)
+    c.hit = lastFight = time
+    c.angry = time + 7
+    if (!Number.isFinite(c.attack)) c.attack = time + 0.26
+    if (!c.hp) {
+      message('Ready! Press F to catch ' + c.animal.ko + ' · ' + c.animal.id, 2.25)
+      audio?.parkSound('ready')
+      if (target === c) target = undefined
+      trigger = keyboard = false
+    }
+    pop(c.at, c.hp ? 0.71 : 1.36)
+  }
+  function launch(from: T.Vector3, to: T.Vector3, power: number, victim?: Critter) {
+    const mesh = new T.Mesh(sphere, victim ? aqua : ember)
+    mesh.scale.setScalar(victim ? 0.155 : 0.182)
+    mesh.position.copy(from)
+    scene.add(mesh)
+    bolts.push({
+      mesh,
+      start: time,
+      duration: 0.19 + distance(from, to) * 0.042,
+      from: from.clone(),
+      to: to.clone(),
+      power,
+      victim,
+    })
+  }
+  function fight(dt: number) {
+    for (const c of items) {
+      if (!c.model.visible || !c.hp || c.angry <= time) {
+        c.attack = Infinity
+        continue
+      }
+      if (time >= c.attack && reachable(c.at)) {
+        c.attack = time + 1.54
+        c.cast = time
+        launch(c.at, new T.Vector3(player.x, 0.93, player.z), 7 + c.animal.hits)
+      }
+    }
+    if (buddy) {
+      const p = buddy.position
+      const goal = { x: player.x - 1.42, z: player.z + 0.81 }
+      if (time >= replan) {
+        replan = time + 0.21
+        const follow = land.walkable(goal.x, goal.z) ? goal : player
+        trail = land.clear(p, follow) ? [follow] : land.path(p, follow)
+      }
+      const next = trail[0]
+      if (next) {
+        const d = distance(p, next)
+        const f = Math.min(1, (dt * 9.5) / Math.max(0.01, d))
+        p.x += (next.x - p.x) * f
+        p.z += (next.z - p.z) * f
+        if (d < 0.16) trail.shift()
+      }
+      if (distance(p, player) > 10) {
+        p.copy(player)
+        trail = []
+        replan = time
+      }
+      p.y = 0.83 + 0.11 * Math.sin(time * 5) + 0.37 * Math.max(0, 1 - (time - allyCast) * 4)
+      companionRing.visible = true
+      companionRing.position.set(p.x, 0.056, p.z)
+      const focus = target && target.hp && reachable(target.at) ? target : undefined
+      const look = focus?.at ?? player
+      buddy.rotation.set(-0.42, Math.atan2(look.x - p.x, look.z - p.z), 0.067 * Math.sin(time * 4), 'YXZ')
+      if (
+        focus &&
+        time >= nextHelp &&
+        land.unobstructed(p, focus.at) &&
+        distance(p, focus.at) < range + 1.9
+      ) {
+        launch(p, focus.at, 7, focus)
+        nextHelp = time + 0.89
+        allyCast = time
+      }
+    }
+    for (let i = bolts.length - 1; i >= 0; i--) {
+      const bolt = bolts[i],
+        t = Math.min(1, (time - bolt.start) / bolt.duration)
+      bolt.mesh.position.lerpVectors(bolt.from, bolt.to, t)
+      bolt.mesh.position.y += Math.sin(t * Math.PI) * 0.44
+      if (t < 1) continue
+      scene.remove(bolt.mesh)
+      bolts.splice(i, 1)
+      if (bolt.victim) {
+        if (distance(bolt.victim.at, bolt.to) < 1.07) strike(bolt.victim, bolt.power, 'ally')
+      } else if (distance(player, bolt.to) < 0.97) {
+        const hit = Math.min(health, bolt.power)
+        damageNumber(player, hit, 'enemy')
+        lastDamage = lastFight = time
+        health -= hit
+        onHealth(health)
+        host.classList.add('bv-hurt')
+        if (!health) {
+          stop()
+          reset()
+          for (const other of bolts) scene.remove(other.mesh)
+          bolts.length = 0
+          for (const c of items) {
+            c.angry = -10
+            c.attack = Infinity
+          }
+          if (flight) {
+            flight = undefined
+            ball.visible = false
+          }
+          target = undefined
+          player.copy(checkpoint)
+          if (buddy) buddy.position.copy(player)
+          trail = []
+          replan = time
+          health = 100
+          onHealth(health)
+          message('Back at the trailhead · Your collection is safe', 2.6)
+          break
+        }
+      } else pop(bolt.to, 0.58)
+    }
+    if (time - lastDamage > 0.23) host.classList.remove('bv-hurt')
+    if (health < 100 && time - lastFight > 5 && time >= nextHeal) {
+      nextHeal = time + 0.4
+      health = Math.min(100, health + 4)
+      onHealth(health)
+    }
+  }
+
   function hover() {
     if (!pointing) return
     ray.setFromCamera(cursor, camera)
     ray.ray.intersectPlane(plane, aim)
-    // Keep touch targets usable on narrow screens and at minimum zoom.
-    const radius = Math.max(0.96, (24 * camera.top * 2) / canvas.clientHeight)
-    return items.find((c) => c.model.visible && ray.ray.distanceToPoint(c.at) < radius)
-  }
-  // A free shot can intersect a creature even when the cursor is beyond it.
-  function alongRay() {
-    let first: Critter | undefined
-    const dx = aim.x - player.x,
-      dz = aim.z - player.z
-    const len = Math.hypot(dx, dz)
-    if (len < 0.01) return
-    let best = Math.min(len + 0.5, range)
-    for (const c of items) {
-      if (!c.model.visible || !c.hp || !reachable(c.at)) continue
-      const x = c.at.x - player.x,
-        z = c.at.z - player.z
-      const along = (x * dx + z * dz) / len
-      if (along > 0 && along < best && Math.abs(x * dz - z * dx) < len * 0.62) {
-        first = c
-        best = along
-      }
-    }
-    return first
+    return items.find((c) => c.model.visible && ray.ray.distanceToPoint(c.at) < 0.69)
   }
   function capture() {
     if (paused || flight) return
     const selected = hover()
+    const ready = items.filter((c) => c.model.visible && !c.hp && reachable(c.at))
     const item =
-      selected?.hp === 0 && reachable(selected.at)
-        ? selected
-        : locked?.model.visible && locked.hp === 0 && reachable(locked.at)
-          ? locked
-          : nearest(true)
+      ready.find((c) => c === selected) ??
+      ready.find((c) => c === lastHit) ??
+      ready.sort((a, b) => distance(a.at, player) - distance(b.at, player))[0]
     if (!item) {
-      if (nearest(false)) message('Weaken a creature with the laser first')
-      else if (items.some((c) => c.model.visible)) message('Move closer to a creature')
-      else message('All six caught! Open the map to see them.')
+      message(
+        items.some((c) => c.model.visible)
+          ? 'Weaken a creature, then move within 7.5 m'
+          : 'Area cleared · Check your map for more trails',
+      )
       return
     }
     stop()
-    locked = item
     trigger = keyboard = false
     until = 0
     flight = { item, start: time }
     ball.visible = true
     audio?.parkSound('throw')
   }
-  function shoot(target?: Critter, manual = false) {
-    if (paused || flight) return
-    if (!target && manual) target = alongRay()
-    if (target && !target.model.visible) return
-    if (target && target.hp === 0) {
-      message(reachable(target.at) ? 'Ready! Throw a ball to catch it.' : 'Move closer to throw a ball')
-      trigger = false
+
+  function shoot() {
+    if (paused || flight || time < nextShot) return
+    const selected = hover()
+    if (selected && !selected.hp) {
+      message('Ready! Press F or throw a ball')
+      trigger = keyboard = false
       return
     }
-    if (time < nextShot) return
-    nextShot = time + 0.22
-    stop()
-    locked = target
-    flash = time
-    audio?.parkSound('laser')
-    if (target) impact.copy(target.at)
-    else if (manual) impact.copy(aim)
-    else {
-      const a = hero.root.rotation.y
-      impact.set(player.x + Math.sin(a) * range, 0.75, player.z + Math.cos(a) * range)
+    // Project the pointer onto the target's height only on an actual body hit.
+    if (selected) ray.ray.intersectPlane(plane.set(up, -selected.at.y), aim)
+    plane.set(up, -0.75)
+    const angle = pointing ? Math.atan2(aim.x - player.x, aim.z - player.z) : hero.root.rotation.y
+    const dx = Math.sin(angle),
+      dz = Math.cos(angle)
+    let victim: Critter | undefined
+    let length = range
+    for (const c of items) {
+      if (!c.model.visible || !c.hp || !reachable(c.at)) continue
+      const x = c.at.x - player.x,
+        z = c.at.z - player.z
+      const along = x * dx + z * dz,
+        miss = Math.abs(x * dz - z * dx)
+      // Body radius plus up to twelve centimetres of forgiveness, never a persistent lock.
+      if (along < 0 || along > length || miss > 0.545 + Math.min(0.12, along * 0.03)) continue
+      length = along
+      victim = c
     }
-    // Clip the visible beam and the hit test to the same endpoint.
-    const d = distance(player, impact)
-    if (d > range) {
-      impact.lerpVectors(player, impact, range / d)
-      impact.y = 0.75
-      if (target) message('Out of range · Move closer')
-    }
-    const obstructed = !land.unobstructed(player, impact)
-    if (obstructed) {
+    impact.set(player.x + dx * length, victim?.at.y ?? 0.8, player.z + dz * length)
+    if (!land.unobstructed(player, impact)) {
       let lo = 0,
         hi = 1
-      for (let i = 0; i < 8; i++) {
+      for (let j = 0; j < 10; j++) {
         const mid = (lo + hi) / 2
         if (land.unobstructed(player, end.lerpVectors(player, impact, mid))) lo = mid
         else hi = mid
       }
       impact.lerpVectors(player, impact, lo)
-      impact.y = 0.75
-      message('Blocked · Find a clear shot')
-    }
-    if (target && d <= range && !obstructed) {
+      victim = undefined
+      if (selected) message('Blocked · Find a clear shot', 0.85)
+    } else if (selected && !reachable(selected.at)) message('Move closer · 7.5 m range', 0.85)
+    nextShot = time + 0.29
+    flash = time
+    stop()
+    hero.root.rotation.y = angle
+    hero.arm.rotation.set(-1.39, 0, 0.088)
+    audio?.parkSound('laser')
+    if (victim) {
       until = 0
-      target.hp--
-      target.hit = time
-      if (!target.hp) {
-        message('Ready! Throw a ball to catch ' + target.animal.id + '.', 2.2)
-        audio?.parkSound('ready')
-        trigger = keyboard = false
-      }
-    } else if (!target && !manual) {
-      message(
-        nearest(true)
-          ? 'Ready! Throw a ball.'
-          : items.some((c) => c.model.visible)
-            ? 'Move within ' + range + ' m to hit a creature'
-            : 'You caught every creature in the park!',
-      )
-    }
-    pop(impact, target?.hp === 0 ? 1.4 : 0.75)
+      lastHit = target = victim
+      strike(victim, 10, 'laser')
+    } else pop(impact, 0.46)
   }
-  function autoFire() {
-    const selected = hover()
-    shoot(selected && selected.hp > 0 && reachable(selected.at) ? selected : nearest(false))
-  }
+
   const pointer = (ev: PointerEvent) => {
     const r = canvas.getBoundingClientRect()
     cursor.set(((ev.clientX - r.left) / r.width) * 2 - 1, 1 - ((ev.clientY - r.top) / r.height) * 2)
@@ -277,7 +469,6 @@ export function wildlife({ scene, host, canvas, camera, hero, land, stop, caught
   }
   const release = () => {
     trigger = false
-    clicked = undefined
   }
   const leave = () => {
     pointing = false
@@ -319,9 +510,10 @@ export function wildlife({ scene, host, canvas, camera, hero, land, stop, caught
       pop(item.at, 1.9)
       ball.visible = item.model.visible = item.shadow.visible = false
       item.label.hidden = true
-      locked = flight = undefined
+      flight = undefined
       audio?.parkSound('caught')
-      message('Caught ' + item.animal.ko + ' · ' + item.animal.id + '!', 2.6)
+      message('Caught ' + item.animal.ko + ' · ' + item.animal.id + '!   Q to deploy', 2.6)
+      collection.add(item.animal.id)
       onCatch(item.animal.id)
     }
   }
@@ -336,7 +528,7 @@ export function wildlife({ scene, host, canvas, camera, hero, land, stop, caught
       item === flight?.item ||
       Math.abs(point.x) > 0.98 ||
       Math.abs(point.y) > 0.96 ||
-      (!highlight && hp === animal.hits)
+      (!highlight && hp === animal.hits * 10)
     if (label.hidden) return
     label.style.left = (point.x + 1) * 50 + '%'
     label.style.top = (1 - point.y) * 50 + '%'
@@ -346,16 +538,28 @@ export function wildlife({ scene, host, canvas, camera, hero, land, stop, caught
       : animal.ko +
         (highlight && distance(player, at) > range ? ' · ' + Math.ceil(distance(player, at)) + ' m' : '')
     if (name.textContent !== title) name.textContent = title
-    bar.style.width = (hp * 100) / animal.hits + '%'
+    bar.style.width = (hp * 100) / (animal.hits * 10) + '%'
   }
   function frame(dt: number, isPaused: boolean) {
     paused = isPaused
     if (paused) reset()
     else time += dt
     const hoverItem = hover()
-    if (!paused && time >= nextShot) {
-      if (keyboard) autoFire()
-      else if (trigger) shoot(clicked ?? hoverItem, true)
+    if (!paused && (keyboard || trigger)) shoot()
+    if (!paused) fight(dt)
+    for (let i = floats.length - 1; i >= 0; i--) {
+      const { el, point, start } = floats[i]
+      const age = (time - start) / 0.84
+      if (age >= 1) {
+        el.remove()
+        floats.splice(i, 1)
+        continue
+      }
+      const q = end.copy(point).project(camera)
+      el.hidden = paused
+      el.style.left = (q.x + 1) * 50 + '%'
+      el.style.top = 'calc(' + (1 - q.y) * 50 + '% - ' + age * 67 + 'px)'
+      el.style.opacity = String(Math.min(1, (1 - age) * 3.2))
     }
     for (const c of items) {
       if (!c.model.visible) continue
@@ -363,6 +567,8 @@ export function wildlife({ scene, host, canvas, camera, hero, land, stop, caught
       const t = time + animal.x
       const flying = animal.id === 'Cloud' || animal.id === 'Star'
       const reaction = Math.max(0, 1 - (time - c.hit) * 5)
+      const angry = c.angry > time && c.hp > 0
+      const cast = Math.max(0, 1 - (time - c.cast) * 4)
       const bounce = c.hp
         ? flying
           ? 0.28 + Math.sin(t * 3) * 0.19
@@ -378,8 +584,8 @@ export function wildlife({ scene, host, canvas, camera, hero, land, stop, caught
       }
       at.y = 0.72 + bounce + 0.16 * reaction
       model.rotation.set(
-        -0.48 - reaction * 0.37,
-        Math.sin(t * 1.43) * 0.45,
+        -0.48 - reaction * 0.37 + cast * 0.43,
+        angry ? Math.atan2(player.x - at.x, player.z - at.z) : Math.sin(t * 1.43) * 0.45,
         Math.sin(t * 4) * 0.06 + reaction * 0.22,
         'YXZ',
       )
@@ -387,9 +593,9 @@ export function wildlife({ scene, host, canvas, camera, hero, land, stop, caught
       model.material.emissive.setRGB(reaction * 0.85, reaction * 0.76, reaction * 0.41)
       shadow.position.set(at.x, 0.044, at.z)
       shadow.scale.setScalar(1 - bounce * 0.47)
-      showMeter(c, c === hoverItem || (c === locked && time - flash < 1.6))
+      showMeter(c, c === hoverItem || angry)
     }
-    animateBall(dt)
+    if (!paused) animateBall(dt)
     notice.hidden = paused || time >= until
     const progress = (time - burst) / 0.414
     sparks.visible = progress < 1
@@ -407,67 +613,48 @@ export function wildlife({ scene, host, canvas, camera, hero, land, stop, caught
       }
       sparks.instanceMatrix.needsUpdate = true
     }
-    const hot = Math.max(0, 1 - (time - flash) / 0.18)
-    const followShot = hot || (locked && time - flash < 0.65 && !hoverItem)
-    const target = flight?.item ?? (followShot ? locked : hoverItem)
-    const aiming = !!target || trigger || !!hot
-    hero.arm.rotation.set(-1.39 - hot * 0.23, 0, 0.088)
-    if (!paused && aiming) {
-      const look = target?.at ?? (hot ? impact : aim)
-      hero.root.rotation.y = Math.atan2(look.x - player.x, look.z - player.z)
-    }
-    radius.visible = !paused && !flight && (!!hoverItem || !!hot)
-    radius.position.set(player.x, 0.054, player.z)
-    beam.visible = dot.visible = !paused && !flight
-    core.visible = beam.visible && !!hot
+    const hot = Math.max(0, 1 - (time - flash) / 0.156)
+    hero.arm.rotation.set(-1.39 - hot * 0.13, 0, 0.088)
+    if (!paused && !flight && hot) hero.root.rotation.y = Math.atan2(impact.x - player.x, impact.z - player.z)
+    radius.visible = !paused && !flight
+    radius.position.set(player.x, 0.065, player.z)
+    beam.visible = dot.visible = core.visible = !paused && !flight && hot > 0
     if (!beam.visible) return
-    tip.getWorldPosition(muzzle)
-    if (hot) end.copy(impact)
-    else if (target && reachable(target.at)) end.copy(target.at)
-    else {
-      const facing = hero.root.rotation.y
-      const length = target
-        ? Math.min(distance(player, target.at), range)
-        : trigger
-          ? Math.min(distance(player, aim), range)
-          : 1.7
-      end.set(player.x + Math.sin(facing) * length, 0.79, player.z + Math.cos(facing) * length)
-      if (!land.unobstructed(player, end)) beam.visible = dot.visible = false
-    }
-    dot.position.copy(end)
-    dot.scale.setScalar(0.067 + 0.105 * hot)
-    direction.subVectors(end, muzzle)
+    dot.position.copy(impact)
+    dot.scale.setScalar(0.063 + 0.138 * hot)
+    tip.getWorldPosition(origin)
+    direction.subVectors(impact, origin)
     const len = direction.length()
-    beam.position.lerpVectors(muzzle, end, 0.5)
+    beam.position.lerpVectors(origin, impact, 0.5)
     beam.quaternion.setFromUnitVectors(up, direction.normalize())
-    const width = 0.017 + hot * 0.099
-    beam.scale.set(width, len, width)
-    light.opacity = 0.7 + 0.3 * hot
+    beam.scale.set(0.117, len, 0.117)
+    light.opacity = 0.46 * hot
     core.position.copy(beam.position)
     core.quaternion.copy(beam.quaternion)
-    core.scale.set(0.04 * hot, len, 0.04 * hot)
+    core.scale.set(0.054, len, 0.054)
   }
   return {
     frame,
-    autoFire,
+    autoFire: shoot,
+    deploy,
     capture,
     click(ev: PointerEvent) {
       if (ev.button !== 0 && ev.button !== 2) return false
       if (flight) return true
       pointer(ev)
-      clicked = hover()
-      if (!clicked && ev.button === 0) {
+      const selected = hover()
+      if (!selected && ev.button === 0) {
         if (ev.pointerType === 'touch') pointing = false
         return false
       }
       trigger = true
-      shoot(clicked, true)
+      shoot()
       return true
     },
     key(down: boolean) {
       if (flight) return
       keyboard = down
-      if (down) autoFire()
+      if (down) shoot()
     },
     reset,
     dispose() {
@@ -477,7 +664,10 @@ export function wildlife({ scene, host, canvas, camera, hero, land, stop, caught
       window.removeEventListener('pointerup', release)
       window.removeEventListener('pointercancel', reset)
       window.removeEventListener('blur', reset)
+      ember.dispose()
       items.forEach((item) => item.label.remove())
+      floats.forEach((f) => f.el.remove())
+      host.classList.remove('bv-hurt')
       notice.remove()
     },
   }

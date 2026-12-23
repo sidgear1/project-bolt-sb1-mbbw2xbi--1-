@@ -33,6 +33,7 @@ export class Terrain {
   }
 
   private dry(x: number, z: number) {
+    if (this.area === 'harbour' && z > 9 && ![-14, 1, 14].some((dock) => Math.abs(x - dock) < 1.86)) return false
     if (this.area === 'grove' && lotusPond(x, z) < 1.07) return false
     if (Math.abs(x) > this.bounds.x || Math.abs(z) > this.bounds.z) return false
     if (this.area === 'village') {

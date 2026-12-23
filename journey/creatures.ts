@@ -2,12 +2,45 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 export const species = [
-  { id: 'Sprout', ko: '새싹', reading: 'saessak', x: -2.94, z: 4.52, coat: '#7fd747', hits: 3 },
-  { id: 'Peach', ko: '복숭아', reading: 'boksunga', x: 5.25, z: 0.27, coat: '#ff8792', hits: 4 },
-  { id: 'Cloud', ko: '구름', reading: 'gureum', x: -19.45, z: -11, coat: '#c3aeff', hits: 4 },
-  { id: 'Acorn', ko: '도토리', reading: 'dotori', x: -11.65, z: 11, coat: '#e68a40', hits: 5 },
-  { id: 'Star', ko: '별', reading: 'byeol', x: 17.12, z: -11.48, coat: '#ffb826', hits: 5 },
-  { id: 'Droplet', ko: '물방울', reading: 'mulbangul', x: 11.86, z: 10, coat: '#44cbe6', hits: 4 },
+  {
+    area: 'grove',
+    id: 'Sprout',
+    ko: '새싹',
+    reading: 'saessak',
+    x: -2.94,
+    z: 4.52,
+    coat: '#7fd747',
+    hits: 3,
+  },
+  {
+    area: 'grove',
+    id: 'Peach',
+    ko: '복숭아',
+    reading: 'boksunga',
+    x: 5.25,
+    z: 0.27,
+    coat: '#ff8792',
+    hits: 4,
+  },
+  { area: 'grove', id: 'Cloud', ko: '구름', reading: 'gureum', x: -19.45, z: -11, coat: '#c3aeff', hits: 4 },
+  { area: 'grove', id: 'Acorn', ko: '도토리', reading: 'dotori', x: -11.65, z: 11, coat: '#e68a40', hits: 5 },
+  { area: 'grove', id: 'Star', ko: '별', reading: 'byeol', x: 17.12, z: -11.48, coat: '#ffb826', hits: 5 },
+  {
+    area: 'grove',
+    id: 'Droplet',
+    ko: '물방울',
+    reading: 'mulbangul',
+    x: 11.86,
+    z: 10,
+    coat: '#44cbe6',
+    hits: 4,
+  },
+  { area: 'harbour', id: 'Shell', ko: '조개', reading: 'jogae', x: -15, z: 4, coat: '#f399bb', hits: 6 },
+  { area: 'harbour', id: 'Wave', ko: '파도', reading: 'pado', x: 8, z: 3, coat: '#439ee1', hits: 7 },
+  { area: 'harbour', id: 'Moon', ko: '달', reading: 'dal', x: 14, z: -9, coat: '#ffcb57', hits: 8 },
+  { area: 'ridge', id: 'Fox', ko: '여우', reading: 'yeou', x: 14, z: -6, coat: '#f58731', hits: 6 },
+  { area: 'ridge', id: 'Pine', ko: '소나무', reading: 'sonamu', x: -14, z: -6, coat: '#349e76', hits: 7 },
+  { area: 'ridge', id: 'Snow', ko: '눈', reading: 'nun', x: 6, z: 10, coat: '#a2dffa', hits: 8 },
 ] as const
 export type Species = (typeof species)[number]
 
@@ -35,7 +68,45 @@ export function creature({ id, coat }: Species) {
     round('#ffffff', s * 0.224 - 0.013, 0.098, 0.563, 0.027)
     round('#ff7780', s * 0.343, -0.046, 0.478, 0.089, 0.049, 0.043)
     round(coat, s * 0.575, -0.158, 0.048, 0.125, 0.186, 0.166, s * 0.56)
-    if (id === 'Sprout') {
+    if (id === 'Fox') {
+      round('#8f432a', s * 0.37, 0.49, -0.01, 0.182, 0.39, 0.17, -s * 0.32)
+      round('#ffd195', s * 0.37, 0.52, 0.12, 0.09, 0.227, 0.066, -s * 0.32)
+      round('#fff0cb', s * 0.41, -0.133, 0.335, 0.246, 0.14, 0.125, s * 0.35)
+    } else if (id === 'Shell') {
+      for (let k = 0; k < 4; k++)
+        round(
+          k % 2 ? '#f26794' : '#ffbdd7',
+          s * 0.156 * k,
+          0.62 - 0.05 * k,
+          -0.22,
+          0.155,
+          0.39,
+          0.135,
+          -0.29 * s * k,
+        )
+    } else if (id === 'Wave') {
+      round('#85eafa', s * 0.59, 0.14, 0, 0.136, 0.346, 0.13, -s * 0.85)
+      round('#d4ffff', s * 0.33, 0.5, 0.08, 0.23, 0.157, 0.18)
+    } else if (id === 'Pine') {
+      for (let i = 0; i < 3; i++)
+        round(
+          i === 2 ? '#a9db55' : '#126f64',
+          s * (0.34 - 0.098 * i),
+          0.46 + 0.226 * i,
+          0,
+          0.16,
+          0.29,
+          0.166,
+          -s * 0.86,
+        )
+    } else if (id === 'Snow') {
+      round('#eefbff', s * 0.49, 0.3, 0.04, 0.22)
+      round('#487dd4', s * 0.312, 0.62, 0.03, 0.175, 0.273, 0.187, -s * 0.65)
+      round('#ffffff', s * 0.42, 0.822, 0.021, 0.106)
+    } else if (id === 'Moon') {
+      round('#ffed9a', s * 0.47, 0.45, 0, 0.143, 0.336, 0.137, -s * 0.83)
+      round('#fffedd', s * 0.67, 0.684, 0, 0.089)
+    } else if (id === 'Sprout') {
       round('#218758', s * 0.213, 0.749, 0, 0.139, 0.361, 0.132, -s * 1.04)
       round('#a0ef4a', s * 0.248, 0.804, 0.074, 0.09, 0.26, 0.061, -s * 1.04)
       round('#337451', s * 0.406, 0.369, -0.154, 0.17, 0.215, 0.16)

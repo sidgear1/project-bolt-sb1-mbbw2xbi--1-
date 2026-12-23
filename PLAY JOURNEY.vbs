@@ -9,6 +9,7 @@ url = "http://localhost:5174/"
 
 If Not JourneyIsReady() Then
     node = shell.ExpandEnvironmentStrings("%ProgramFiles%\nodejs\node.exe")
+    If Not files.FileExists(node) Then node = files.BuildPath(game, ".runtime\node.exe")
     If Not files.FileExists(node) Then node = "node.exe"
     vite = files.BuildPath(game, "node_modules\vite\bin\vite.js")
     If Not files.FileExists(vite) Then vite = files.BuildPath(root, "node_modules\vite\bin\vite.js")

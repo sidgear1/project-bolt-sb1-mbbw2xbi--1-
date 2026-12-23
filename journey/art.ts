@@ -30,7 +30,7 @@ export class Art {
     this.ground = c.getContext('2d', { willReadFrequently: true })!
     this.ground.translate(c.width / 2, c.height / 2)
     this.ground.scale(this.scale, this.scale)
-    if (land.area !== 'city' && land.area !== 'grove') this.paint()
+    if (land.area === 'village' || land.area === 'egypt') this.paint()
   }
   rand = () => {
     this.seed = (this.seed * 16807) % 2147483647
@@ -72,8 +72,8 @@ export class Art {
       new T.Quaternion().setFromEuler(new T.Euler(rx, ry, rz, 'YXZ')),
     )
   }
-  blob(c: string, x: number, y: number, z: number, w: number, h = w, d = w) {
-    this.add('rock', stone, c, x, y, z, w, h, d, new T.Quaternion().setFromAxisAngle(up, this.rand() * 6.28))
+  blob(c: string, x: number, y: number, z: number, w: number, h = w, d = w, yaw = this.rand() * 6.28) {
+    this.add('rock', stone, c, x, y, z, w, h, d, new T.Quaternion().setFromAxisAngle(up, yaw))
   }
   post(c: string, x: number, y: number, z: number, r: number, h: number, top = 1) {
     this.add('post' + top, () => cylinder(top), c, x, y, z, r, h, r, new T.Quaternion())

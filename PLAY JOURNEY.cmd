@@ -10,7 +10,12 @@ call npm.cmd ci
 if errorlevel 1 goto failed
 
 :launch
-call npm.cmd run dev -- --strictPort --open
+if exist ".runtime\node.exe" set "PATH=%CD%\.runtime;%PATH%"
+if exist "node_modules\vite\bin\vite.js" (
+    node "node_modules\vite\bin\vite.js" --port 5174 --strictPort --open
+) else (
+    call npm.cmd run dev -- --strictPort --open
+)
 if not errorlevel 1 exit /b 0
 
 :failed
