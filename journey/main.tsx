@@ -35,7 +35,7 @@ const services: ExploreServices = {
   },
 }
 
-function ExploreApp() {
+function Journey() {
   const [enabled, setEnabled] = useState(true)
   const cancel = useCallback(() => window.speechSynthesis?.cancel(), [])
   const speak = useCallback(
@@ -70,4 +70,4 @@ function ExploreApp() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(<ExploreApp />)
+createRoot(document.getElementById('root')!).render(<Journey />)

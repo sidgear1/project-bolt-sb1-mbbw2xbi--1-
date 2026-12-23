@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import {
   BookOpen,
   ChevronLeft,
@@ -48,8 +48,6 @@ import {
 } from "./ElderwoodAdventures";
 import { MaskedManAdventure } from "./MaskedManAdventure";
 import { MaskedBaronAdventure } from "./MaskedBaronAdventure";
-
-const ExploreMode = lazy(() => import("./ExploreMode"));
 
 export type HubSection =
   | "home"
@@ -118,8 +116,8 @@ const navItems: Array<{
     label: "Explore",
     labelZh: "Explore",
     icon: Footprints,
-    note: "Lotus Park & Seoul",
-    noteZh: "Lotus Park & Seoul",
+    note: "Available in Journey",
+    noteZh: "Available in Journey",
   },
   {
     id: "roam",
@@ -513,7 +511,7 @@ export default function MainMenu({
   const { hasSave, selectSlot, getActiveSlot, listSlots } = useSave();
   const [saveExists, setSaveExists] = useState(false);
   const [activeSaveSlot, setActiveSaveSlot] = useState(() => getActiveSlot());
-  const [section, setSection] = useState<HubSection>(initialSection);
+  const [section, setSection] = useState<HubSection>(() => initialSection === "explore" ? "home" : initialSection);
   const [endSceneSummary, setEndSceneSummary] = useState<EndSceneSummary | null>(null);
   const [endQuizSummary, setEndQuizSummary] = useState<EndQuizSummary | null>(null);
   const sceneEntryRequestRef = useRef(0);
@@ -923,6 +921,7 @@ export default function MainMenu({
     showWorldMap(source);
   };
   const openSection = (next: HubSection) => {
+    if (next === "explore") return;
     if (next === "world") { showWorldMap(); return; }
     if (next === "revision") {
       const request = ++sceneEntryRequestRef.current;
@@ -1078,12 +1077,6 @@ export default function MainMenu({
         }}
       />
     );
-
-  if (section === "explore") return (
-    <Suspense fallback={<div className="hub-shell" role="status">Opening Explore…</div>}>
-      <ExploreMode key={activeSaveSlot} slot={activeSaveSlot} onMenu={() => setSection("home")} />
-    </Suspense>
-  );
 
   if (section !== "home") {
     return (
@@ -5941,6 +5934,7 @@ function NavButton({
   return (
     <button
       className={`nav-item nav-item-${item.id} ${active ? "active" : ""}`}
+      disabled={item.id === "explore"}
       onClick={onClick}
     >
       <Icon size={18} />

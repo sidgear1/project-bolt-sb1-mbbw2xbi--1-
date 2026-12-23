@@ -4,7 +4,6 @@ import { Settings, Volume2, VolumeX } from "lucide-react";
 const STORAGE_KEY = "taletalk-romanisation-enabled";
 
 const HIDDEN_SCREEN_SELECTOR = [
-  ".bv-game",
   ".world-map-scene",
   ".hub-shell",
   ".adventure-highlight-menu",

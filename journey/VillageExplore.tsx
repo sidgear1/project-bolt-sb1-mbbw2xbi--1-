@@ -378,9 +378,11 @@ export default function VillageExplore({
   )
   useEffect(
     () => () => {
+      cancel()
       void sound.current?.close()
+      sound.current = null
     },
-    [],
+    [cancel],
   )
   useEffect(() => {
     if (muted || !enabled || !window.speechSynthesis) return
@@ -509,7 +511,7 @@ export default function VillageExplore({
     </div>
   )
   return (
-    <main data-word-guide-exclude className="bv-game" aria-label="Korean Explore">
+    <main data-word-guide-exclude className="bv-game" aria-label="Journey">
       <div ref={host} className="bv-view" key={area} />
       {error && (
         <div className="bv-error">
