@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useRef } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, useRef } from "react";
 import {
   BookOpen,
   ChevronLeft,
@@ -49,8 +49,11 @@ import {
 import { MaskedManAdventure } from "./MaskedManAdventure";
 import { MaskedBaronAdventure } from "./MaskedBaronAdventure";
 
+const ExploreMode = lazy(() => import("./ExploreMode"));
+
 export type HubSection =
   | "home"
+  | "explore"
   | "world"
   | "roam"
   | "backyard"
@@ -110,6 +113,14 @@ const navItems: Array<{
   note: string;
   noteZh: string;
 }> = [
+  {
+    id: "explore",
+    label: "Explore",
+    labelZh: "Explore",
+    icon: Footprints,
+    note: "Lotus Park & Seoul",
+    noteZh: "Lotus Park & Seoul",
+  },
   {
     id: "roam",
     label: "Roam",
@@ -1067,6 +1078,12 @@ export default function MainMenu({
         }}
       />
     );
+
+  if (section === "explore") return (
+    <Suspense fallback={<div className="hub-shell" role="status">Opening Explore…</div>}>
+      <ExploreMode key={activeSaveSlot} slot={activeSaveSlot} onMenu={() => setSection("home")} />
+    </Suspense>
+  );
 
   if (section !== "home") {
     return (
